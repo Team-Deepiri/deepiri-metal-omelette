@@ -1,0 +1,552 @@
+// Bytecode builders for VM tests. Every program is encoded byte-for-byte with
+// the canonical DBIS v0.3 layout documented in dbis/isa.diva; no hard-coded output.
+
+import "std/vec.diva"
+import "../dbis/isa.diva"
+
+func pb_u8(v: int): int { return v - (v / 256) * 256 }
+
+func pb_new(): int { return int_vec_new() }
+
+func pb_emit(p: int, b: int): int {
+    int_vec_push(p, pb_u8(b))
+    return p
+}
+
+func pb_one(p: int, op: int, r: int): int {
+    pb_emit(p, op)
+    pb_emit(p, r)
+    return p
+}
+
+func pb_two(p: int, op: int, rd: int, imm: int): int {
+    pb_emit(p, op)
+    pb_emit(p, rd)
+    pb_emit(p, imm)
+    return p
+}
+
+func pb_pair(p: int, op: int, rd: int, rs: int): int {
+    pb_emit(p, op)
+    pb_emit(p, rd * 16 + rs)
+    return p
+}
+
+func pb_len(p: int, op: int, rd: int, rs: int, n: int): int {
+    pb_emit(p, op)
+    pb_emit(p, rd * 16 + rs)
+    pb_emit(p, n)
+    return p
+}
+
+func pb_addr(p: int, op: int, addr: int): int {
+    pb_emit(p, op)
+    pb_emit(p, addr)
+    return p
+}
+
+func pb_sys(p: int, id: int): int {
+    pb_emit(p, OP_SYS)
+    pb_emit(p, id)
+    return p
+}
+
+// int_vec has no in-place setter, so patching a forward address rebuilds it.
+func pb_set(p: int, idx: int, v: int): int {
+    var q = int_vec_new()
+    var n = int_vec_len(p)
+    var i = 0
+    while i < n {
+        var b = int_vec_get(p, i)
+        if i == idx { b = pb_u8(v) }
+        int_vec_push(q, b)
+        i = i + 1
+    }
+    int_vec_free(p)
+    return q
+}
+
+func pb_ping(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 80)
+    pb_one(p, OP_OUT, 0)
+    pb_two(p, OP_MOVI, 0, 105)
+    pb_one(p, OP_OUT, 0)
+    pb_two(p, OP_MOVI, 0, 110)
+    pb_one(p, OP_OUT, 0)
+    pb_two(p, OP_MOVI, 0, 103)
+    pb_one(p, OP_OUT, 0)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_add(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 5)
+    pb_two(p, OP_MOVI, 1, 3)
+    pb_pair(p, OP_ADD, 0, 1)
+    pb_one(p, OP_OUT, 0)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_echo(): int {
+    var p = pb_new()
+    pb_one(p, OP_IN, 0)
+    pb_one(p, OP_OUT, 0)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_arith(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 5)
+    pb_two(p, OP_MOVI, 1, 3)
+    pb_pair(p, OP_MOV, 2, 0)
+    pb_pair(p, OP_ADD, 2, 1)
+    pb_pair(p, OP_MOV, 3, 0)
+    pb_pair(p, OP_SUB, 3, 1)
+    pb_two(p, OP_MOVI, 4, 4)
+    pb_pair(p, OP_MUL, 4, 1)
+    pb_two(p, OP_MOVI, 5, 12)
+    pb_pair(p, OP_DIV, 5, 1)
+    pb_two(p, OP_MOVI, 6, 14)
+    pb_pair(p, OP_MOD, 6, 1)
+    pb_two(p, OP_MOVI, 7, 3)
+    pb_two(p, OP_MOVI, 8, 2)
+    pb_pair(p, OP_SHL, 7, 8)
+    pb_two(p, OP_MOVI, 9, 24)
+    pb_pair(p, OP_SHR, 9, 8)
+    pb_two(p, OP_MOVI, 10, 12)
+    pb_two(p, OP_MOVI, 11, 10)
+    pb_pair(p, OP_MOV, 12, 10)
+    pb_pair(p, OP_AND, 12, 11)
+    pb_pair(p, OP_MOV, 13, 10)
+    pb_pair(p, OP_OR, 13, 11)
+    pb_pair(p, OP_MOV, 14, 10)
+    pb_pair(p, OP_XOR, 14, 11)
+    pb_pair(p, OP_MOV, 15, 1)
+    pb_one(p, OP_NOT, 15)
+    pb_one(p, OP_NEG, 1)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_abs(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 251)
+    pb_one(p, OP_NEG, 0)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_loop(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 0)
+    pb_two(p, OP_MOVI, 1, 1)
+    pb_two(p, OP_MOVI, 2, 1)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 1, 11)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_ADD, 0, 1)
+    pb_pair(p, OP_ADD, 1, 2)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_fib(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 0)
+    pb_two(p, OP_MOVI, 1, 1)
+    pb_two(p, OP_MOVI, 2, 10)
+    pb_two(p, OP_MOVI, 4, 1)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 2, 0)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_MOV, 3, 0)
+    pb_pair(p, OP_ADD, 3, 1)
+    pb_pair(p, OP_MOV, 0, 1)
+    pb_pair(p, OP_MOV, 1, 3)
+    pb_pair(p, OP_SUB, 2, 4)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_fact(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 1)
+    pb_two(p, OP_MOVI, 1, 5)
+    pb_two(p, OP_MOVI, 2, 1)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 1, 0)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_MUL, 0, 1)
+    pb_pair(p, OP_SUB, 1, 2)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_gcd(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 48)
+    pb_two(p, OP_MOVI, 1, 18)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 1, 0)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_MOV, 2, 0)
+    pb_pair(p, OP_MOD, 2, 1)
+    pb_pair(p, OP_MOV, 0, 1)
+    pb_pair(p, OP_MOV, 1, 2)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_pow(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 2)
+    pb_two(p, OP_MOVI, 1, 7)
+    pb_two(p, OP_MOVI, 2, 1)
+    pb_two(p, OP_MOVI, 3, 1)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 1, 0)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_MUL, 2, 0)
+    pb_pair(p, OP_SUB, 1, 3)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_pair(p, OP_MOV, 0, 2)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_prime(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 17)
+    pb_two(p, OP_MOVI, 1, 2)
+    pb_two(p, OP_MOVI, 2, 1)
+    pb_two(p, OP_MOVI, 4, 1)
+    var loop = int_vec_len(p)
+    pb_pair(p, OP_MOV, 5, 0)
+    pb_pair(p, OP_MOD, 5, 1)
+    pb_two(p, OP_CMPI, 5, 0)
+    var not_div = int_vec_len(p) + 1
+    pb_addr(p, OP_JNZ, 0)
+    pb_two(p, OP_MOVI, 2, 0)
+    var end_jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JMP, 0)
+    var next = int_vec_len(p)
+    p = pb_set(p, not_div, next)
+    pb_pair(p, OP_ADD, 1, 4)
+    pb_pair(p, OP_MOV, 6, 1)
+    pb_pair(p, OP_MUL, 6, 6)
+    pb_pair(p, OP_CMP, 6, 0)
+    var done_addr = int_vec_len(p) + 1
+    pb_addr(p, OP_JG, 0)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, end_jump, done)
+    p = pb_set(p, done_addr, done)
+    pb_pair(p, OP_MOV, 0, 2)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_reverse(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 123)
+    pb_two(p, OP_MOVI, 1, 0)
+    pb_two(p, OP_MOVI, 2, 10)
+    var loop = int_vec_len(p)
+    pb_two(p, OP_CMPI, 0, 0)
+    var jump = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_pair(p, OP_MOV, 3, 0)
+    pb_pair(p, OP_MOD, 3, 2)
+    pb_pair(p, OP_MUL, 1, 2)
+    pb_pair(p, OP_ADD, 1, 3)
+    pb_pair(p, OP_MOV, 4, 0)
+    pb_pair(p, OP_DIV, 4, 2)
+    pb_pair(p, OP_MOV, 0, 4)
+    pb_addr(p, OP_JMP, loop)
+    var done = int_vec_len(p)
+    p = pb_set(p, jump, done)
+    pb_pair(p, OP_MOV, 0, 1)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_max(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 7)
+    pb_two(p, OP_MOVI, 1, 3)
+    pb_pair(p, OP_CMP, 0, 1)
+    var big = int_vec_len(p) + 1
+    pb_addr(p, OP_JG, 0)
+    pb_pair(p, OP_MOV, 0, 1)
+    var done = int_vec_len(p)
+    p = pb_set(p, big, done)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+// Exercises JG/JL/JGE/JLE/JZ/JNZ, TEST, CALL/RET, PUSHF/POP and NOP.
+func pb_flags(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 5)
+    pb_two(p, OP_MOVI, 1, 3)
+    pb_pair(p, OP_CMP, 0, 1)
+    var jg = int_vec_len(p) + 1
+    pb_addr(p, OP_JG, 0)
+    pb_two(p, OP_MOVI, 2, 9)
+    var after_jg = int_vec_len(p)
+    p = pb_set(p, jg, after_jg)
+    pb_two(p, OP_MOVI, 3, 3)
+    pb_pair(p, OP_CMP, 3, 0)
+    var jl = int_vec_len(p) + 1
+    pb_addr(p, OP_JL, 0)
+    pb_two(p, OP_MOVI, 4, 9)
+    var after_jl = int_vec_len(p)
+    p = pb_set(p, jl, after_jl)
+    pb_two(p, OP_CMPI, 0, 5)
+    var jz = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_two(p, OP_MOVI, 5, 9)
+    var after_jz = int_vec_len(p)
+    p = pb_set(p, jz, after_jz)
+    pb_two(p, OP_MOVI, 6, 5)
+    pb_two(p, OP_CMPI, 6, 4)
+    var jge = int_vec_len(p) + 1
+    pb_addr(p, OP_JGE, 0)
+    pb_two(p, OP_MOVI, 7, 9)
+    var after_jge = int_vec_len(p)
+    p = pb_set(p, jge, after_jge)
+    pb_two(p, OP_MOVI, 8, 5)
+    pb_two(p, OP_CMPI, 8, 6)
+    var jle = int_vec_len(p) + 1
+    pb_addr(p, OP_JLE, 0)
+    pb_two(p, OP_MOVI, 9, 9)
+    var after_jle = int_vec_len(p)
+    p = pb_set(p, jle, after_jle)
+    pb_two(p, OP_MOVI, 10, 0)
+    pb_pair(p, OP_TEST, 10, 10)
+    var jz2 = int_vec_len(p) + 1
+    pb_addr(p, OP_JZ, 0)
+    pb_two(p, OP_MOVI, 11, 9)
+    var after_jz2 = int_vec_len(p)
+    p = pb_set(p, jz2, after_jz2)
+    var call = int_vec_len(p) + 1
+    pb_addr(p, OP_CALL, 0)
+    pb_emit(p, OP_NOP)
+    var jnz = int_vec_len(p) + 1
+    pb_addr(p, OP_JNZ, 0)
+    pb_two(p, OP_MOVI, 12, 9)
+    var after_jnz = int_vec_len(p)
+    p = pb_set(p, jnz, after_jnz)
+    pb_emit(p, OP_HALT)
+    var sub = int_vec_len(p)
+    p = pb_set(p, call, sub)
+    pb_emit(p, OP_PUSHF)
+    pb_one(p, OP_POP, 13)
+    pb_emit(p, OP_RET)
+    return p
+}
+
+func pb_stack(): int {
+    var p = pb_new()
+    pb_two(p, OP_PUSHI, 0, 65)
+    pb_one(p, OP_POP, 0)
+    pb_two(p, OP_MOVI, 1, 66)
+    pb_one(p, OP_PUSH, 1)
+    pb_emit(p, OP_PUSHF)
+    pb_one(p, OP_POP, 2)
+    pb_one(p, OP_POP, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_mem(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 200)
+    pb_two(p, OP_STOREI, 0, 77)
+    pb_two(p, OP_LOADI, 10, 200)
+    pb_two(p, OP_MOVI, 2, 201)
+    pb_two(p, OP_MOVI, 3, 88)
+    pb_pair(p, OP_STORE, 2, 3)
+    pb_pair(p, OP_LOAD, 4, 2)
+    pb_two(p, OP_MOVI, 5, 210)
+    pb_two(p, OP_STOREI, 5, 65)
+    pb_two(p, OP_MOVI, 5, 211)
+    pb_two(p, OP_STOREI, 5, 66)
+    pb_two(p, OP_MOVI, 5, 220)
+    pb_two(p, OP_MOVI, 6, 210)
+    pb_len(p, OP_COPY, 5, 6, 2)
+    pb_two(p, OP_MALLOC, 7, 4)
+    pb_one(p, OP_FREE, 7)
+    pb_two(p, OP_LOADI, 8, 220)
+    pb_two(p, OP_MOVI, 9, 220)
+    pb_len(p, OP_OUTS, 9, 0, 2)
+    pb_two(p, OP_MOVI, 0, 220)
+    pb_two(p, OP_MOVI, 1, 2)
+    pb_sys(p, 2)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_io(): int {
+    var p = pb_new()
+    pb_one(p, OP_IN, 0)
+    pb_one(p, OP_OUT, 0)
+    pb_sys(p, 1)
+    pb_two(p, OP_MOVI, 0, 220)
+    pb_two(p, OP_STOREI, 0, 65)
+    pb_two(p, OP_MOVI, 0, 221)
+    pb_two(p, OP_STOREI, 0, 66)
+    pb_two(p, OP_MOVI, 0, 220)
+    pb_two(p, OP_MOVI, 1, 2)
+    pb_sys(p, 2)
+    pb_two(p, OP_MOVI, 0, 123)
+    pb_sys(p, 3)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_sys_halt(): int {
+    var p = pb_new()
+    pb_sys(p, 0)
+    pb_two(p, OP_MOVI, 0, 99)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_trap(op: int): int {
+    var p = pb_new()
+    pb_emit(p, op)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_trap_recv(): int {
+    var p = pb_new()
+    pb_one(p, OP_RECV, 0)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_div0(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 10)
+    pb_two(p, OP_MOVI, 1, 0)
+    pb_pair(p, OP_DIV, 0, 1)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_stack_over(): int {
+    var p = pb_new()
+    var i = 0
+    while i < 257 {
+        pb_one(p, OP_PUSH, 0)
+        i = i + 1
+    }
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_mem_bounds(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 255)
+    pb_two(p, OP_MOVI, 1, 0)
+    pb_len(p, OP_COPY, 0, 1, 2)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_join_bad(): int {
+    var p = pb_new()
+    pb_two(p, OP_JOIN, 0, 9)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_timeout(): int {
+    var p = pb_new()
+    pb_addr(p, OP_JMP, 0)
+    return p
+}
+
+// Slot 0 spawns slot 1 at the worker address, sends it a value, yields, joins
+// it and halts. Slot 1 receives the value, sets R0=42 and halts.
+func pb_agents(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 0)
+    var spawn_addr = 2
+    pb_pair(p, OP_SPAWN, 1, 0)
+    pb_two(p, OP_MOVI, 2, 7)
+    pb_pair(p, OP_SEND, 1, 2)
+    pb_emit(p, OP_YIELD)
+    pb_two(p, OP_JOIN, 3, 1)
+    pb_emit(p, OP_HALT)
+    var worker = int_vec_len(p)
+    p = pb_set(p, spawn_addr, worker)
+    pb_one(p, OP_RECV, 4)
+    pb_two(p, OP_MOVI, 0, 42)
+    pb_emit(p, OP_HALT)
+    return p
+}
+
+func pb_contains(p: int, op: int): int {
+    var n = int_vec_len(p)
+    var i = 0
+    while i < n {
+        if int_vec_get(p, i) == op { return 1 }
+        i = i + 1
+    }
+    return 0
+}
+
+// programs is an int_vec of program handles; reports how many canonical
+// opcodes appear in at least one real bytecode program.
+func pb_coverage_count(programs: int): int {
+    var covered = 0
+    var op = 0
+    while op < 256 {
+        if isa_valid_opcode(op) == 1 {
+            var i = 0
+            var found = 0
+            while i < int_vec_len(programs) {
+                if pb_contains(int_vec_get(programs, i), op) == 1 { found = 1 }
+                i = i + 1
+            }
+            if found == 1 { covered = covered + 1 }
+        }
+        op = op + 1
+    }
+    return covered
+}

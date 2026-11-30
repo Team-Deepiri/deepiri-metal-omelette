@@ -1,0 +1,760 @@
+// DBIS v0.3 virtual machine, implemented entirely in Diva.
+//
+// State arrays are backed by std/mem pointers because Diva v0.5.0 global
+// `int[]` values silently read as zero across functions. The names below are
+// the canonical VM arrays: om_regs (16), om_ram (256), om_input, om_output,
+// om_mailbox (8*8), om_agent_regs (8*16), om_agent_pc, om_agent_flags,
+// om_agent_runnable and om_prog (the encoded program vector).
+//
+// Registers, RAM, stack and mailbox bytes are unsigned 8-bit. Wrapping uses
+// om_u8(). Diva's `&` and `|` are logical operators, so bitwise operations use
+// om_band()/om_bor()/om_bxor()/om_bnot() bit loops.
+//
+// Errors: 90 divide by zero, 91 stack underflow, 92 stack overflow,
+// 93 memory bounds, 94 bad opcode, 95 bad agent id, 96 mailbox/input empty,
+// 97 step-limit timeout. om_step() returns 0=runnable, 1=halted, and a wrapped
+// negative error code on trap.
+
+import "std/io.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/mem.diva"
+import "std/text.diva"
+import "../dbis/isa.diva"
+
+const OM_OUTPUT_CAP = 4096
+const OM_INPUT_CAP = 4096
+const OM_STACK_BOTTOM = 255
+const OM_HEAP_START = 224
+const OM_AGENTS = 8
+const OM_FLAG_Z = 1
+const OM_FLAG_C = 2
+const OM_FLAG_N = 4
+const OM_FLAG_P = 8
+const OM_DEFAULT_LIMIT = 100000
+
+var om_regs = 0
+var om_ram = 0
+var om_input = 0
+var om_output = 0
+var om_mailbox = 0
+var om_mailbox_len = 0
+var om_agent_regs = 0
+var om_agent_pc = 0
+var om_agent_flags = 0
+var om_agent_runnable = 0
+var om_prog = 0
+var om_pc = 0
+var om_sp = 255
+var om_flags = 0
+var om_halted = 0
+var om_error = 0
+var om_current_agent = 0
+var om_steps = 0
+var om_input_len = 0
+var om_input_pos = 0
+var om_output_count = 0
+var om_heap_top = 224
+
+func om_u8(v: int): int {
+    return v - (v / 256) * 256
+}
+
+// Diva's division is unreliable once a subtraction wraps into the high half
+// of the integer range, so 8-bit subtraction is computed without wrapping.
+func om_sub8(a: int, b: int): int {
+    var x = om_u8(a)
+    var y = om_u8(b)
+    if x >= y { return x - y }
+    return 256 - (y - x)
+}
+
+func om_bit(v: int, idx: int): int {
+    var p = 1
+    var i = 0
+    while i < idx {
+        p = p * 2
+        i = i + 1
+    }
+    var x = om_u8(v)
+    var q = x / p
+    return q - (q / 2) * 2
+}
+
+func om_band(a: int, b: int): int {
+    var r = 0
+    var bit = 1
+    var i = 0
+    while i < 8 {
+        if (om_bit(a, i) == 1) & (om_bit(b, i) == 1) {
+            r = r + bit
+        }
+        bit = bit * 2
+        i = i + 1
+    }
+    return r
+}
+
+func om_bor(a: int, b: int): int {
+    return om_u8(om_u8(a) + om_u8(b) - om_band(a, b))
+}
+
+func om_bxor(a: int, b: int): int {
+    return om_u8(om_u8(a) + om_u8(b) - 2 * om_band(a, b))
+}
+
+func om_bnot(a: int): int {
+    return 255 - om_u8(a)
+}
+
+func om_shl(a: int, b: int): int {
+    var shifts = om_u8(b)
+    if shifts > 7 {
+        shifts = shifts - (shifts / 8) * 8
+    }
+    var r = om_u8(a)
+    var i = 0
+    while i < shifts {
+        r = om_u8(r * 2)
+        i = i + 1
+    }
+    return r
+}
+
+func om_shr(a: int, b: int): int {
+    var shifts = om_u8(b)
+    if shifts > 7 {
+        shifts = shifts - (shifts / 8) * 8
+    }
+    var r = om_u8(a)
+    var i = 0
+    while i < shifts {
+        r = r / 2
+        i = i + 1
+    }
+    return r
+}
+
+func om_parity(v: int): int {
+    var count = 0
+    var i = 0
+    while i < 8 {
+        count = count + om_bit(v, i)
+        i = i + 1
+    }
+    return count - (count / 2) * 2
+}
+
+func om_fill(ptr: int, n: int, value: int): int {
+    var i = 0
+    while i < n {
+        mem_set(ptr, i, value)
+        i = i + 1
+    }
+    return 0
+}
+
+func om_free_state(): int {
+    if om_regs != 0 { mem_free(om_regs) }
+    if om_ram != 0 { mem_free(om_ram) }
+    if om_input != 0 { mem_free(om_input) }
+    if om_output != 0 { mem_free(om_output) }
+    if om_mailbox != 0 { mem_free(om_mailbox) }
+    if om_mailbox_len != 0 { mem_free(om_mailbox_len) }
+    if om_agent_regs != 0 { mem_free(om_agent_regs) }
+    if om_agent_pc != 0 { mem_free(om_agent_pc) }
+    if om_agent_flags != 0 { mem_free(om_agent_flags) }
+    if om_agent_runnable != 0 { mem_free(om_agent_runnable) }
+    if om_prog != 0 { int_vec_free(om_prog) }
+    return 0
+}
+
+func om_reset(): int {
+    om_free_state()
+    om_regs = mem_alloc(16 * 8)
+    om_ram = mem_alloc(256 * 8)
+    om_input = mem_alloc(OM_INPUT_CAP * 8)
+    om_output = mem_alloc(OM_OUTPUT_CAP * 8)
+    om_mailbox = mem_alloc(OM_AGENTS * 8 * 8)
+    om_mailbox_len = mem_alloc(OM_AGENTS * 8)
+    om_agent_regs = mem_alloc(OM_AGENTS * 16 * 8)
+    om_agent_pc = mem_alloc(OM_AGENTS * 8)
+    om_agent_flags = mem_alloc(OM_AGENTS * 8)
+    om_agent_runnable = mem_alloc(OM_AGENTS * 8)
+    om_prog = int_vec_new()
+
+    om_fill(om_regs, 16, 0)
+    om_fill(om_ram, 256, 0)
+    om_fill(om_input, OM_INPUT_CAP, 0)
+    om_fill(om_output, OM_OUTPUT_CAP, 0)
+    om_fill(om_mailbox, OM_AGENTS * 8, 0)
+    om_fill(om_mailbox_len, OM_AGENTS, 0)
+    om_fill(om_agent_regs, OM_AGENTS * 16, 0)
+    om_fill(om_agent_pc, OM_AGENTS, 0)
+    om_fill(om_agent_flags, OM_AGENTS, 0)
+    om_fill(om_agent_runnable, OM_AGENTS, 0)
+    mem_set(om_agent_runnable, 0, 1)
+
+    om_pc = 0
+    om_sp = OM_STACK_BOTTOM
+    om_flags = 0
+    om_halted = 0
+    om_error = 0
+    om_current_agent = 0
+    om_steps = 0
+    om_input_len = 0
+    om_input_pos = 0
+    om_output_count = 0
+    om_heap_top = OM_HEAP_START
+    return 0
+}
+
+func om_load(prog: int): int {
+    var n = int_vec_len(prog)
+    var copy = int_vec_new()
+    var i = 0
+    while i < n {
+        int_vec_push(copy, om_u8(int_vec_get(prog, i)))
+        i = i + 1
+    }
+    if om_prog != 0 { int_vec_free(om_prog) }
+    om_prog = copy
+    om_pc = 0
+    return n
+}
+
+func om_set_input(buf: int): int {
+    var n = int_vec_len(buf)
+    if n > OM_INPUT_CAP {
+        n = OM_INPUT_CAP
+    }
+    var i = 0
+    while i < n {
+        mem_set(om_input, i, om_u8(int_vec_get(buf, i)))
+        i = i + 1
+    }
+    om_input_len = n
+    om_input_pos = 0
+    return n
+}
+
+func om_reg(r: int): int {
+    if r < 0 { return 0 }
+    if r > 15 { return 0 }
+    return mem_get(om_regs, r)
+}
+
+func om_set_reg(r: int, v: int): int {
+    if r < 0 { return 1 }
+    if r > 15 { return 1 }
+    mem_set(om_regs, r, om_u8(v))
+    return 0
+}
+
+func om_ram_at(a: int): int {
+    if a < 0 { return 0 }
+    if a > 255 { return 0 }
+    return mem_get(om_ram, a)
+}
+
+func om_set_ram(a: int, v: int): int {
+    if a < 0 { return 1 }
+    if a > 255 { return 1 }
+    mem_set(om_ram, a, om_u8(v))
+    return 0
+}
+
+func om_flags_get(): int { return om_flags }
+func om_pc_get(): int { return om_pc }
+func om_sp_get(): int { return om_sp }
+func om_halted_get(): int { return om_halted }
+func om_error_get(): int { return om_error }
+func om_output_len(): int { return om_output_count }
+
+func om_agent_reg(id: int, r: int): int {
+    if id < 0 { return 0 }
+    if id >= OM_AGENTS { return 0 }
+    if r < 0 { return 0 }
+    if r > 15 { return 0 }
+    return mem_get(om_agent_regs, id * 16 + r)
+}
+
+func om_agent_runnable_get(id: int): int {
+    if id < 0 { return 0 }
+    if id >= OM_AGENTS { return 0 }
+    return mem_get(om_agent_runnable, id)
+}
+
+func om_mailbox_len_get(id: int): int {
+    if id < 0 { return 0 }
+    if id >= OM_AGENTS { return 0 }
+    return mem_get(om_mailbox_len, id)
+}
+
+func om_mailbox_at(id: int, i: int): int {
+    if id < 1 { return 0 }
+    if id >= OM_AGENTS { return 0 }
+    if i < 0 { return 0 }
+    if i >= 8 { return 0 }
+    return mem_get(om_mailbox, id * 8 + i)
+}
+
+func om_current_agent_get(): int { return om_current_agent }
+func om_steps_get(): int { return om_steps }
+
+func om_output_at(i: int): int {
+    if i < 0 { return 0 }
+    if i >= om_output_count { return 0 }
+    return mem_get(om_output, i)
+}
+
+func om_output_clear(): int {
+    om_output_count = 0
+    return 0
+}
+
+func om_output_print(): int {
+    var b = int_vec_new()
+    var i = 0
+    while i < om_output_count {
+        int_vec_push(b, om_output_at(i))
+        i = i + 1
+    }
+    stdout(str_from_text(text_from_byte_vec(b)))
+    int_vec_free(b)
+    return om_output_count
+}
+
+func om_output_append(v: int): int {
+    if om_output_count >= OM_OUTPUT_CAP {
+        om_error = 93
+        return 0 - om_error
+    }
+    mem_set(om_output, om_output_count, om_u8(v))
+    om_output_count = om_output_count + 1
+    return 0
+}
+
+func om_push(v: int): int {
+    if om_sp == 0 {
+        om_error = 92
+        return 0 - om_error
+    }
+    om_sp = om_sp - 1
+    mem_set(om_ram, om_sp, om_u8(v))
+    return 0
+}
+
+func om_pop(): int {
+    if om_sp == OM_STACK_BOTTOM {
+        om_error = 91
+        return 0 - om_error
+    }
+    var v = mem_get(om_ram, om_sp)
+    om_sp = om_sp + 1
+    return om_u8(v)
+}
+
+func om_set_flags_result(result: int, carry: int, keep_n: int): int {
+    var f = 0
+    if om_u8(result) == 0 { f = f + OM_FLAG_Z }
+    if carry != 0 { f = f + OM_FLAG_C }
+    if (keep_n != 0) & (om_bit(result, 7) == 1) { f = f + OM_FLAG_N }
+    if om_parity(result) == 1 { f = f + OM_FLAG_P }
+    om_flags = f
+    return f
+}
+
+func om_save_agent(id: int): int {
+    mem_set(om_agent_pc, id, om_pc)
+    mem_set(om_agent_flags, id, om_flags)
+    var i = 0
+    while i < 16 {
+        mem_set(om_agent_regs, id * 16 + i, om_reg(i))
+        i = i + 1
+    }
+    return 0
+}
+
+func om_load_agent(id: int): int {
+    om_pc = mem_get(om_agent_pc, id)
+    om_flags = mem_get(om_agent_flags, id)
+    var i = 0
+    while i < 16 {
+        mem_set(om_regs, i, mem_get(om_agent_regs, id * 16 + i))
+        i = i + 1
+    }
+    om_current_agent = id
+    return 0
+}
+
+// Cooperative round-robin scheduler. Slot 0 is main; a halted non-main agent
+// is not runnable. If nobody else can run, the current agent continues.
+func om_switch_next(): int {
+    om_save_agent(om_current_agent)
+    var start = om_current_agent + 1
+    if start >= OM_AGENTS { start = 0 }
+    var i = 0
+    while i < OM_AGENTS {
+        var slot = start + i
+        if slot >= OM_AGENTS { slot = slot - OM_AGENTS }
+        if mem_get(om_agent_runnable, slot) == 1 {
+            om_load_agent(slot)
+            return slot
+        }
+        i = i + 1
+    }
+    return om_current_agent
+}
+
+func om_halt_current(): int {
+    if om_current_agent == 0 {
+        om_save_agent(0)
+        om_halted = 1
+        return 1
+    }
+    mem_set(om_agent_runnable, om_current_agent, 0)
+    om_switch_next()
+    return 0
+}
+
+func om_fetch(): int {
+    if om_pc < 0 { om_error = 94; return 0 }
+    if om_pc >= int_vec_len(om_prog) {
+        om_error = 94
+        return 0
+    }
+    var v = om_u8(int_vec_get(om_prog, om_pc))
+    om_pc = om_pc + 1
+    return v
+}
+
+func om_fetch_byte(): int {
+    var v = om_fetch()
+    if om_error != 0 { return 0 }
+    return v
+}
+
+func om_mailbox_push(id: int, v: int): int {
+    if id < 1 { om_error = 95; return 0 - om_error }
+    if id >= OM_AGENTS { om_error = 95; return 0 - om_error }
+    var n = mem_get(om_mailbox_len, id)
+    if n >= 8 { om_error = 93; return 0 - om_error }
+    mem_set(om_mailbox, id * 8 + n, om_u8(v))
+    mem_set(om_mailbox_len, id, n + 1)
+    return 0
+}
+
+func om_mailbox_pop(id: int): int {
+    if id < 1 { om_error = 96; return 0 - om_error }
+    if id >= OM_AGENTS { om_error = 95; return 0 - om_error }
+    var n = mem_get(om_mailbox_len, id)
+    if n == 0 {
+        om_error = 96
+        return 0 - om_error
+    }
+    var v = mem_get(om_mailbox, id * 8)
+    var i = 0
+    while i < n - 1 {
+        mem_set(om_mailbox, id * 8 + i, mem_get(om_mailbox, id * 8 + i + 1))
+        i = i + 1
+    }
+    mem_set(om_mailbox_len, id, n - 1)
+    return om_u8(v)
+}
+
+func om_output_ram(addr: int, n: int): int {
+    if n < 0 { om_error = 93; return 0 - om_error }
+    if addr < 0 { om_error = 93; return 0 - om_error }
+    if addr + n > 256 { om_error = 93; return 0 - om_error }
+    var i = 0
+    while i < n {
+        var rc = om_output_append(mem_get(om_ram, addr + i))
+        if rc != 0 { return rc }
+        i = i + 1
+    }
+    return 0
+}
+
+func om_output_decimal(v: int): int {
+    var digits = int_to_str(om_u8(v))
+    var n = str_len(digits)
+    var i = 0
+    while i < n {
+        var rc = om_output_append(str_byte(digits, i))
+        if rc != 0 { return rc }
+        i = i + 1
+    }
+    return 0
+}
+
+// Executes exactly one instruction. Operands are fetched after the opcode and
+// the PC is advanced before they are read.
+func om_step(): int {
+    if om_halted == 1 { return 1 }
+    if om_pc < 0 { om_error = 93; return 0 - om_error }
+    if om_pc >= int_vec_len(om_prog) {
+        om_halted = 1
+        return 1
+    }
+
+    var op = om_fetch()
+    om_steps = om_steps + 1
+    if isa_valid_opcode(op) == 0 {
+        om_error = 94
+        return 0 - om_error
+    }
+
+    var rd = 0
+    var rs = 0
+    var packed = 0
+    var imm = 0
+    var addr = 0
+    var result = 0
+    var trap = 0
+
+    if op == OP_NOP { return 0 }
+    if op == OP_HALT { return om_halt_current() }
+    if op == OP_RET {
+        var ret = om_pop()
+        if om_error != 0 { return 0 - om_error }
+        om_pc = ret
+        return 0
+    }
+    if op == OP_PUSHF { return om_push(om_flags) }
+    if op == OP_YIELD { om_switch_next(); return 0 }
+
+    if (op == OP_NOT) | (op == OP_NEG) | (op == OP_PUSH) | (op == OP_POP) | (op == OP_FREE) | (op == OP_IN) | (op == OP_OUT) | (op == OP_RECV) {
+        rd = om_fetch_byte()
+        if om_error != 0 { return 0 - om_error }
+        if op == OP_NOT { om_set_reg(rd, om_bnot(om_reg(rd))); return 0 }
+        if op == OP_NEG {
+            result = om_reg(rd)
+            if result != 0 { result = 256 - result }
+            om_set_reg(rd, result)
+            return 0
+        }
+        if op == OP_PUSH { return om_push(om_reg(rd)) }
+        if op == OP_POP {
+            result = om_pop()
+            if om_error != 0 { return 0 - om_error }
+            om_set_reg(rd, result)
+            return 0
+        }
+        if op == OP_FREE { return 0 }
+        if op == OP_IN {
+            if om_input_pos >= om_input_len {
+                om_set_reg(rd, 0)
+                om_error = 96
+                return 0 - om_error
+            }
+            om_set_reg(rd, mem_get(om_input, om_input_pos))
+            om_input_pos = om_input_pos + 1
+            return 0
+        }
+        if op == OP_OUT { return om_output_append(om_reg(rd)) }
+        if op == OP_RECV {
+            result = om_mailbox_pop(om_current_agent)
+            if om_error != 0 {
+                om_set_reg(rd, 255)
+                return 0 - om_error
+            }
+            om_set_reg(rd, result)
+            return 0
+        }
+    }
+
+    if (op >= 48) & (op <= 56) {
+        addr = om_fetch_byte()
+        if om_error != 0 { return 0 - om_error }
+        if addr >= int_vec_len(om_prog) {
+            om_error = 93
+            return 0 - om_error
+        }
+        var z = (om_flags / OM_FLAG_Z) - ((om_flags / OM_FLAG_Z) / 2) * 2
+        var nf = (om_flags / OM_FLAG_N) - ((om_flags / OM_FLAG_N) / 2) * 2
+        var take = 0
+        if op == OP_JMP { take = 1 }
+        if op == OP_JZ { take = z }
+        if op == OP_JNZ { if z == 0 { take = 1 } }
+        if op == OP_JG { if (z == 0) & (nf == 0) { take = 1 } }
+        if op == OP_JL { take = nf }
+        if op == OP_JGE { if nf == 0 { take = 1 } }
+        if op == OP_JLE { if (z == 1) | (nf == 1) { take = 1 } }
+        if op == OP_CALL {
+            trap = om_push(om_pc)
+            if trap != 0 { return trap }
+            om_pc = addr
+            return 0
+        }
+        if take == 1 { om_pc = addr }
+        return 0
+    }
+
+    if (op == OP_MOVI) | (op == OP_LOADI) | (op == OP_STOREI) | (op == OP_CMPI) | (op == OP_PUSHI) | (op == OP_MALLOC) | (op == OP_JOIN) | (op == OP_SYS) {
+        rd = om_fetch_byte()
+        if om_error != 0 { return 0 - om_error }
+        if op == OP_SYS {
+            imm = rd
+            if imm == 0 { return om_halt_current() }
+            if imm == 1 { return om_output_append(om_reg(0)) }
+            if imm == 2 { return om_output_ram(om_reg(0), om_reg(1)) }
+            if imm == 3 { return om_output_decimal(om_reg(0)) }
+            om_error = 94
+            return 0 - om_error
+        }
+        imm = om_fetch_byte()
+        if om_error != 0 { return 0 - om_error }
+        if op == OP_MOVI { om_set_reg(rd, imm); return 0 }
+        if op == OP_LOADI { om_set_reg(rd, om_ram_at(imm)); return 0 }
+        if op == OP_STOREI { om_set_ram(om_reg(rd), imm); return 0 }
+        if op == OP_PUSHI { return om_push(imm) }
+        if op == OP_CMPI {
+            var av = om_reg(rd)
+            var bv = imm
+            var cv = 0
+            if av < bv { cv = 1 }
+            om_set_flags_result(om_sub8(av, bv), cv, 1)
+            return 0
+        }
+        if op == OP_MALLOC {
+            result = om_heap_top
+            if om_heap_top + imm > 256 {
+                om_error = 93
+                return 0 - om_error
+            }
+            om_heap_top = om_heap_top + imm
+            om_set_reg(rd, result)
+            return 0
+        }
+        if op == OP_JOIN {
+            if imm < 1 { om_error = 95; return 0 - om_error }
+            if imm >= OM_AGENTS { om_error = 95; return 0 - om_error }
+            if imm == om_current_agent { om_error = 95; return 0 - om_error }
+            if mem_get(om_agent_runnable, imm) == 1 {
+                om_pc = om_pc - 3
+                om_switch_next()
+                return 0
+            }
+            om_set_reg(rd, mem_get(om_agent_regs, imm * 16))
+            return 0
+        }
+    }
+
+    packed = om_fetch_byte()
+    if om_error != 0 { return 0 - om_error }
+    rd = packed / 16
+    rs = packed - rd * 16
+    if rd > 15 { om_error = 94; return 0 - om_error }
+    if rs > 15 { om_error = 94; return 0 - om_error }
+
+    if op == OP_MOV { om_set_reg(rd, om_reg(rs)); return 0 }
+    if op == OP_LOAD { om_set_reg(rd, om_ram_at(om_reg(rs))); return 0 }
+    if op == OP_STORE { om_set_ram(om_reg(rd), om_reg(rs)); return 0 }
+    if op == OP_ADD { om_set_reg(rd, om_reg(rd) + om_reg(rs)); return 0 }
+    if op == OP_SUB { om_set_reg(rd, om_sub8(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_MUL { om_set_reg(rd, om_reg(rd) * om_reg(rs)); return 0 }
+    if op == OP_DIV {
+        if om_reg(rs) == 0 { om_error = 90; return 0 - om_error }
+        om_set_reg(rd, om_reg(rd) / om_reg(rs))
+        return 0
+    }
+    if op == OP_MOD {
+        if om_reg(rs) == 0 { om_error = 90; return 0 - om_error }
+        om_set_reg(rd, om_reg(rd) - (om_reg(rd) / om_reg(rs)) * om_reg(rs))
+        return 0
+    }
+    if op == OP_SHL { om_set_reg(rd, om_shl(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_SHR { om_set_reg(rd, om_shr(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_AND { om_set_reg(rd, om_band(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_OR { om_set_reg(rd, om_bor(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_XOR { om_set_reg(rd, om_bxor(om_reg(rd), om_reg(rs))); return 0 }
+    if op == OP_CMP {
+        var av = om_reg(rd)
+        var bv = om_reg(rs)
+        var cv = 0
+        if av < bv { cv = 1 }
+        om_set_flags_result(om_sub8(av, bv), cv, 1)
+        return 0
+    }
+    if op == OP_TEST {
+        om_set_flags_result(om_band(om_reg(rd), om_reg(rs)), 0, 0)
+        return 0
+    }
+
+    if op == OP_SPAWN {
+        var slot = 0
+        var i = 1
+        while i < OM_AGENTS {
+            if mem_get(om_agent_runnable, i) == 0 {
+                slot = i
+                i = OM_AGENTS
+            } else {
+                i = i + 1
+            }
+        }
+        if slot == 0 { om_error = 95; return 0 - om_error }
+        om_save_agent(om_current_agent)
+        var j = 0
+        while j < 16 {
+            mem_set(om_agent_regs, slot * 16 + j, om_reg(j))
+            j = j + 1
+        }
+        mem_set(om_agent_pc, slot, om_reg(rs))
+        mem_set(om_agent_flags, slot, om_flags)
+        mem_set(om_agent_runnable, slot, 1)
+        om_set_reg(rd, slot)
+        return 0
+    }
+
+    if op == OP_SEND {
+        var target = om_reg(rd)
+        trap = om_mailbox_push(target, om_reg(rs))
+        if trap != 0 { return trap }
+        return 0
+    }
+
+    if (op == OP_OUTS) | (op == OP_COPY) {
+        imm = om_fetch_byte()
+        if om_error != 0 { return 0 - om_error }
+        if op == OP_OUTS {
+            return om_output_ram(om_reg(rd), imm)
+        }
+        var dst = om_reg(rd)
+        var src = om_reg(rs)
+        if dst < 0 { om_error = 93; return 0 - om_error }
+        if src < 0 { om_error = 93; return 0 - om_error }
+        if dst + imm > 256 { om_error = 93; return 0 - om_error }
+        if src + imm > 256 { om_error = 93; return 0 - om_error }
+        var k = 0
+        while k < imm {
+            mem_set(om_ram, dst + k, mem_get(om_ram, src + k))
+            k = k + 1
+        }
+        return 0
+    }
+
+    om_error = 94
+    return 0 - om_error
+}
+
+func om_run(limit: int): int {
+    var cap = limit
+    if cap <= 0 { cap = OM_DEFAULT_LIMIT }
+    while om_halted == 0 {
+        if om_steps >= cap {
+            om_error = 97
+            return 0 - om_error
+        }
+        var rc = om_step()
+        if rc == 1 { return 0 }
+        if (rc != 0) & (om_error != 0) { return rc }
+    }
+    return 0
+}
+
+func om_run_program(prog: int, limit: int): int {
+    om_reset()
+    om_load(prog)
+    return om_run(limit)
+}

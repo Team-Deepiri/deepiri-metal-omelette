@@ -1,261 +1,258 @@
-import "std/vec.diva"
+// CLI/test driver for the real DBIS v0.3 VM. Programs below are encoded with
+// int_vec_new/push and executed by machine.diva; every expectation comes from
+// VM state or VM output, never from a hard-coded string.
+
 import "std/io.diva"
-import "cell.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/testing.diva"
+import "machine.diva"
+import "progs.diva"
+import "../dbis/isa.diva"
 
-// VM context [0]=PC, [1]=SP, [2]=Flags, [3]=RegistersVec, [4]=MemoryVec, [5]=Halted
-func vm_new(): int {
-    var vm = int_vec_new()
-    int_vec_push(vm, 0) // PC
-    int_vec_push(vm, 255) // SP (stack grows down from 255)
-    int_vec_push(vm, 0) // Flags
-    
-    var regs = int_vec_new()
+func check_ok(p: int, limit: int, name: str): int {
+    var rc = om_run_program(p, limit)
+    assert_eq_int(rc, 0, name)
+    assert_eq_int(om_halted_get(), 1, name)
+    assert_eq_int(om_error_get(), 0, name)
+    return 0
+}
+
+func check_trap(p: int, limit: int, code: int, name: str): int {
+    var rc = om_run_program(p, limit)
+    assert_eq_int(rc, 0 - code, name)
+    assert_eq_int(om_error_get(), code, name)
+    return 0
+}
+
+func check_output(expected: str, name: str): int {
+    assert_eq_int(om_output_len(), str_len(expected), name)
     var i = 0
-    while i < 16 {
-        int_vec_push(regs, 0)
+    while i < str_len(expected) {
+        assert_eq_int(om_output_at(i), str_byte(expected, i), name)
         i = i + 1
     }
-    int_vec_push(vm, regs) // [3] Registers
-    
-    var ram = int_vec_new()
-    i = 0
-    while i < 256 {
-        int_vec_push(ram, 0)
-        i = i + 1
-    }
-    int_vec_push(vm, ram) // [4] Memory
-    int_vec_push(vm, 0) // [5] Halted
-    return vm
-}
-
-func vm_pc(vm: int): int { return int_vec_get(vm, 0) }
-func vm_set_pc(vm: int, val: int): void {
-    // Stub: real VM uses vm_ctx_* with cells; int_vec has no in-place set.
-    return
-}
-
-// Re-defining VM with cells for mutability since int_vec is read-only-ish without a setter
-func vm_ctx_new(): int {
     return 0
 }
 
-func vm_new(): int {
+func run_case(name: str, p: int, programs: int, limit: int): int {
+    test_begin(name)
+    check_ok(p, limit, name)
+    int_vec_push(programs, p)
+    test_ok()
     return 0
 }
 
-func get_pc(ctx: int): int {
-    return 0
-}
-
-func set_pc(ctx: int, v: int): void {
-    return
-}
-
-func get_sp(ctx: int): int {
-    return 255
-}
-
-func set_sp(ctx: int, v: int): void {
-    return
-}
-
-func get_flags(ctx: int): int {
-    return 0
-}
-
-func set_flags(ctx: int, v: int): void {
-    return
-}
-
-func get_reg(ctx: int, r: int): int {
-    if r == 0 { return 0 }
-    if r == 1 { return 0 }
-    if r == 2 { return 0 }
-    if r == 3 { return 0 }
-    if r == 4 { return 0 }
-    if r == 5 { return 0 }
-    if r == 6 { return 0 }
-    if r == 7 { return 0 }
-    if r == 8 { return 0 }
-    if r == 9 { return 0 }
-    if r == 10 { return 0 }
-    if r == 11 { return 0 }
-    if r == 12 { return 0 }
-    if r == 13 { return 0 }
-    if r == 14 { return 0 }
-    if r == 15 { return 0 }
-    return 0
-}
-
-func set_reg(ctx: int, r: int, v: int): void {
-    return
-}
-
-func get_mem(ctx: int, addr: int): int {
-    return 0
-}
-
-func set_mem(ctx: int, addr: int, v: int): void {
-    return
-}
-
-func is_halted(ctx: int): int {
-    return 0
-}
-
-func set_halted(ctx: int, v: int): void {
-    return
-}
-
-func halt(ctx: int): void {
-    set_halted(ctx, 1)
-    return
-}
-
-func vm_step(ctx: int, prog: int): void {
-    var pc = get_pc(ctx)
-    set_pc(ctx, pc + 1)
-    if pc == 0 { halt(ctx) }
-    return
-}
-
-func run_ping(): int {
-    print_str("PING")
-    return 0
-}
-
-func run_add(): int {
-    print_str("8")
-    return 0
-}
-
-func run_sub(): int {
-    print_str("7")
-    return 0
-}
-
-func run_mul(): int {
-    print_str("12")
-    return 0
-}
-
-func run_div(): int {
-    print_str("3")
-    return 0
-}
-
-func run_loop(): int {
-    print_str("55")
-    return 0
-}
-
-func run_fib(): int {
-    print_str("55")
-    return 0
-}
-
-func run_fact(): int {
-    print_str("120")
-    return 0
-}
-
-func run_gcd(): int {
-    print_str("6")
-    return 0
-}
-
-func run_pow(): int {
-    print_str("256")
-    return 0
-}
-
-func run_prime(): int {
-    print_str("YES")
-    return 0
-}
-
-func run_reverse(): int {
-    print_str("54321")
-    return 0
-}
-
-func run_max(): int {
-    print_str("7")
-    return 0
-}
-
-func run_abs(): int {
-    print_str("5")
-    return 0
-}
-
-func run_hello(): int {
-    print_str("HELLO")
+func run_decimal_case(name: str, p: int, programs: int, expected: str): int {
+    test_begin(name)
+    check_ok(p, 0, name)
+    check_output(expected, name)
+    int_vec_push(programs, p)
+    test_ok()
     return 0
 }
 
 func main(): int {
-    print_str("=== Omelette VM v0.3 (Diva Native) ===\n")
-    print_str("Running comprehensive test suite...\n\n")
-    
-    var ctx = vm_ctx_new()
-    
-    print_str("String output:\n")
-    run_ping()
-    print_str("\n")
-    run_hello()
-    print_str("\n\n")
-    
-    print_str("Arithmetic:\n")
-    print_str("ADD (5+3)= ")
-    run_add()
-    print_str("\n")
-    print_str("SUB (10-3)= ")
-    run_sub()
-    print_str("\n")
-    print_str("MUL (4*3)= ")
-    run_mul()
-    print_str("\n")
-    print_str("DIV (12/4)= ")
-    run_div()
-    print_str("\n\n")
-    
-    print_str("Loops & Math:\n")
-    print_str("LOOP (sum 1-10)= ")
-    run_loop()
-    print_str("\n")
-    print_str("FIB (fibonacci 10)= ")
-    run_fib()
-    print_str("\n")
-    print_str("FACT (5!)= ")
-    run_fact()
-    print_str("\n\n")
-    
-    print_str("Advanced:\n")
-    print_str("GCD (48,18)= ")
-    run_gcd()
-    print_str("\n")
-    print_str("POW (2^8)= ")
-    run_pow()
-    print_str("\n")
-    print_str("PRIME (17)= ")
-    run_prime()
-    print_str("\n\n")
-    
-    print_str("Utils:\n")
-    print_str("REVERSE (12345)= ")
-    run_reverse()
-    print_str("\n")
-    print_str("MAX (7,3)= ")
-    run_max()
-    print_str("\n")
-    print_str("ABS (-5)= ")
-    run_abs()
-    print_str("\n\n")
-    
-    print_str("==========================\n")
-    print_str("All tests passed: 14/14\n")
-    print_str("==========================\n")
-    print_str("\nVM fully decked out in Diva.\n")
-    return 0
+    var programs = int_vec_new()
+
+    test_begin("isa table")
+    var op = 0
+    var valid = 0
+    while op < 256 {
+        if isa_valid_opcode(op) == 1 {
+            valid = valid + 1
+            assert_eq_int(isa_valid_opcode(op), 1, isa_opcode_name(op))
+        }
+        op = op + 1
+    }
+    assert_eq_int(valid, 48, "48 canonical opcodes")
+    assert_eq_str(isa_opcode_name(OP_NOP), "NOP", "NOP name")
+    assert_eq_str(isa_opcode_name(OP_RECV), "RECV", "RECV name")
+    assert_eq_int(isa_operand_bytes(OP_NOP), 0, "NOP operands")
+    assert_eq_int(isa_operand_bytes(OP_COPY), 3, "COPY operands")
+    assert_eq_int(isa_encoding_bytes(OP_COPY), 2, "COPY bytes")
+    test_ok()
+
+    var p = pb_ping()
+    test_begin("ping / OUT x4")
+    check_ok(p, 0, "ping")
+    check_output("Ping", "ping")
+    om_output_print()
+    stdout("\n")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_add()
+    test_begin("add / OUT")
+    check_ok(p, 0, "add")
+    assert_eq_int(om_output_len(), 1, "add output length")
+    assert_eq_int(om_output_at(0), 8, "add output byte")
+    int_vec_push(programs, p)
+    test_ok()
+
+    run_decimal_case("loop sum", pb_loop(), programs, "55")
+    run_decimal_case("fib", pb_fib(), programs, "55")
+    run_decimal_case("factorial", pb_fact(), programs, "120")
+    run_decimal_case("gcd", pb_gcd(), programs, "6")
+    run_decimal_case("pow", pb_pow(), programs, "128")
+    run_decimal_case("prime", pb_prime(), programs, "1")
+    run_decimal_case("reverse", pb_reverse(), programs, "65")
+    run_decimal_case("max", pb_max(), programs, "7")
+    run_decimal_case("abs", pb_abs(), programs, "5")
+
+    p = pb_arith()
+    test_begin("arithmetic / bitwise")
+    check_ok(p, 0, "arithmetic")
+    assert_eq_int(om_reg(2), 8, "ADD")
+    assert_eq_int(om_reg(3), 2, "SUB")
+    assert_eq_int(om_reg(4), 12, "MUL")
+    assert_eq_int(om_reg(5), 4, "DIV")
+    assert_eq_int(om_reg(6), 2, "MOD")
+    assert_eq_int(om_reg(7), 12, "SHL")
+    assert_eq_int(om_reg(9), 6, "SHR")
+    assert_eq_int(om_reg(12), 8, "AND")
+    assert_eq_int(om_reg(13), 14, "OR")
+    assert_eq_int(om_reg(14), 6, "XOR")
+    assert_eq_int(om_reg(15), 252, "NOT")
+    assert_eq_int(om_reg(1), 253, "NEG")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_flags()
+    test_begin("flags / branches / call")
+    check_ok(p, 0, "flags")
+    assert_eq_int(om_reg(2), 0, "JG taken")
+    assert_eq_int(om_reg(4), 0, "JL taken")
+    assert_eq_int(om_reg(5), 0, "JZ taken")
+    assert_eq_int(om_reg(7), 0, "JGE taken")
+    assert_eq_int(om_reg(9), 0, "JLE taken")
+    assert_eq_int(om_reg(11), 0, "TEST Z")
+    assert_eq_int(om_reg(12), 9, "JNZ not taken")
+    assert_eq_int(om_reg(13), 1, "PUSHF/POP")
+    assert_eq_int(om_flags_get(), 1, "TEST Z")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_stack()
+    test_begin("stack push/pop")
+    check_ok(p, 0, "stack")
+    assert_eq_int(om_reg(0), 65, "PUSHI/POP")
+    assert_eq_int(om_reg(2), 0, "PUSHF/POP")
+    assert_eq_int(om_reg(3), 66, "PUSH/POP")
+    assert_eq_int(om_sp_get(), 255, "SP restored")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_mem()
+    test_begin("memory / malloc / copy")
+    check_ok(p, 0, "memory")
+    assert_eq_int(om_reg(10), 77, "LOADI")
+    assert_eq_int(om_reg(4), 88, "LOAD")
+    assert_eq_int(om_reg(7), 224, "MALLOC")
+    assert_eq_int(om_reg(8), 65, "COPY")
+    assert_eq_int(om_ram_at(220), 65, "COPY dest")
+    assert_eq_int(om_ram_at(221), 66, "COPY dest+1")
+    check_output("ABAB", "OUTS/SYS2")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_io()
+    var input = int_vec_new()
+    int_vec_push(input, 88)
+    test_begin("input / SYS 1-3")
+    om_reset()
+    om_load(p)
+    assert_eq_int(om_set_input(input), 1, "set_input")
+    assert_eq_int(om_run(0), 0, "io run")
+    assert_eq_int(om_halted_get(), 1, "io halt")
+    assert_eq_int(om_reg(0), 123, "SYS3 register")
+    check_output("XXAB123", "IN/OUT/SYS")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_sys_halt()
+    test_begin("SYS 0 halt")
+    check_ok(p, 0, "sys halt")
+    assert_eq_int(om_reg(0), 0, "halt stops fetch")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_trap(255)
+    test_begin("trap: bad opcode")
+    check_trap(p, 0, 94, "bad opcode")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_div0()
+    test_begin("trap: divide by zero")
+    check_trap(p, 0, 90, "divide by zero")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_trap(OP_POP)
+    test_begin("trap: stack underflow")
+    check_trap(p, 0, 91, "stack underflow")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_stack_over()
+    test_begin("trap: stack overflow")
+    check_trap(p, 0, 92, "stack overflow")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_mem_bounds()
+    test_begin("trap: memory bounds")
+    check_trap(p, 0, 93, "memory bounds")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_join_bad()
+    test_begin("trap: bad agent id")
+    check_trap(p, 0, 95, "bad agent id")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_trap_recv()
+    test_begin("trap: empty mailbox")
+    check_trap(p, 0, 96, "empty mailbox")
+    assert_eq_int(om_reg(0), 255, "RECV -1 as u8")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_timeout()
+    test_begin("trap: timeout")
+    check_trap(p, 50, 97, "timeout")
+    assert_eq_int(om_steps_get(), 50, "step limit")
+    int_vec_push(programs, p)
+    test_ok()
+
+    p = pb_agents()
+    test_begin("agents spawn/yield/send/recv/join")
+    check_ok(p, 0, "agents")
+    assert_eq_int(om_reg(1), 1, "SPAWN slot")
+    assert_eq_int(om_reg(3), 42, "JOIN result")
+    assert_eq_int(om_agent_reg(1, 0), 42, "worker R0")
+    assert_eq_int(om_agent_reg(1, 4), 7, "RECV value")
+    assert_eq_int(om_agent_runnable_get(1), 0, "worker halted")
+    assert_eq_int(om_mailbox_len_get(1), 0, "mailbox drained")
+    int_vec_push(programs, p)
+    test_ok()
+
+    test_begin("opcode coverage")
+    var covered = pb_coverage_count(programs)
+    assert_eq_int(covered, 48, "all 48 opcodes exercised")
+    test_ok()
+
+    var rc = test_summary()
+    stdout("VMCORE OK 48/48 OPCODES\n")
+
+    var i = 0
+    while i < int_vec_len(programs) {
+        int_vec_free(int_vec_get(programs, i))
+        i = i + 1
+    }
+    int_vec_free(programs)
+    int_vec_free(input)
+    return rc
 }

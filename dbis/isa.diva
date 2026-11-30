@@ -1,0 +1,219 @@
+// DBIS v0.3 canonical ISA, decimal opcode values.
+//
+// Encoding contract (all bytes are integers 0..255):
+//   no operand:            NOP(0) HALT(1) RET(56) PUSHF(67) YIELD(113)
+//   one register byte:     NOT(26) NEG(27) PUSH(64) POP(65) FREE(97)
+//                          IN(80) OUT(81) RECV(116)
+//   packed (rd<<4)|rs:     MOV(2) LOAD(4) STORE(5) ADD..XOR(16..25)
+//                          CMP(32) TEST(33) OUTS(82) COPY(98)
+//                          SEND(115) uses (id_reg<<4)|value_reg
+//                          SPAWN(112) uses (rd<<4)|addr_reg
+//   register + immediate:  MOVI(3) LOADI(6) STOREI(7) CMPI(34) PUSHI(66)
+//                          MALLOC(96) JOIN(114) (rd + agent id)
+//                          SYS(83) carries only the syscall id
+//   one address byte:      JMP/JZ/JNZ/JG/JL/JGE/JLE/CALL (48..56)
+//
+// OUTS and COPY take the packed register byte followed by a length byte.
+// Flags: Z=1, C=2, N=4, P=8. CMP/CMPI set Z/N/C/P from rd-rs (8-bit);
+// TEST sets Z/P from rd & rs.
+//
+// isa_operand_bytes() reports the number of *logical* operands (0..3), which
+// is what an assembler/disassembler prints. isa_encoding_bytes() reports the
+// number of operand *bytes* following the opcode, which is what a VM needs to
+// advance the program counter. The two differ because a register pair is one
+// byte on the wire but two logical operands.
+
+const OP_NOP = 0
+const OP_HALT = 1
+const OP_MOV = 2
+const OP_MOVI = 3
+const OP_LOAD = 4
+const OP_STORE = 5
+const OP_LOADI = 6
+const OP_STOREI = 7
+const OP_ADD = 16
+const OP_SUB = 17
+const OP_MUL = 18
+const OP_DIV = 19
+const OP_MOD = 20
+const OP_SHL = 21
+const OP_SHR = 22
+const OP_AND = 23
+const OP_OR = 24
+const OP_XOR = 25
+const OP_NOT = 26
+const OP_NEG = 27
+const OP_CMP = 32
+const OP_TEST = 33
+const OP_CMPI = 34
+const OP_JMP = 48
+const OP_JZ = 49
+const OP_JNZ = 50
+const OP_JG = 51
+const OP_JL = 52
+const OP_JGE = 53
+const OP_JLE = 54
+const OP_CALL = 55
+const OP_RET = 56
+const OP_PUSH = 64
+const OP_POP = 65
+const OP_PUSHI = 66
+const OP_PUSHF = 67
+const OP_IN = 80
+const OP_OUT = 81
+const OP_OUTS = 82
+const OP_SYS = 83
+const OP_MALLOC = 96
+const OP_FREE = 97
+const OP_COPY = 98
+const OP_SPAWN = 112
+const OP_YIELD = 113
+const OP_JOIN = 114
+const OP_SEND = 115
+const OP_RECV = 116
+
+// Logical operand count: 0 none, 1 register/address/immediate,
+// 2 register pair or register+immediate, 3 packed pair plus length/id.
+func isa_operand_bytes(op: int): int {
+    if op == OP_NOP { return 0 }
+    if op == OP_HALT { return 0 }
+    if op == OP_RET { return 0 }
+    if op == OP_PUSHF { return 0 }
+    if op == OP_YIELD { return 0 }
+
+    if op == OP_NOT { return 1 }
+    if op == OP_NEG { return 1 }
+    if op == OP_PUSH { return 1 }
+    if op == OP_POP { return 1 }
+    if op == OP_FREE { return 1 }
+    if op == OP_IN { return 1 }
+    if op == OP_OUT { return 1 }
+    if op == OP_RECV { return 1 }
+    if op == OP_SYS { return 1 }
+    if op == OP_JMP { return 1 }
+    if op == OP_JZ { return 1 }
+    if op == OP_JNZ { return 1 }
+    if op == OP_JG { return 1 }
+    if op == OP_JL { return 1 }
+    if op == OP_JGE { return 1 }
+    if op == OP_JLE { return 1 }
+    if op == OP_CALL { return 1 }
+    if op == OP_PUSHI { return 1 }
+
+    if op == OP_OUTS { return 3 }
+    if op == OP_COPY { return 3 }
+    if op == OP_SEND { return 3 }
+    return 2
+}
+
+// Number of operand bytes in the encoded instruction after the opcode.
+func isa_encoding_bytes(op: int): int {
+    if isa_operand_bytes(op) == 0 { return 0 }
+    if op == OP_OUTS { return 2 }
+    if op == OP_COPY { return 2 }
+    return 1
+}
+
+func isa_valid_opcode(op: int): int {
+    if op == OP_NOP { return 1 }
+    if op == OP_HALT { return 1 }
+    if op == OP_MOV { return 1 }
+    if op == OP_MOVI { return 1 }
+    if op == OP_LOAD { return 1 }
+    if op == OP_STORE { return 1 }
+    if op == OP_LOADI { return 1 }
+    if op == OP_STOREI { return 1 }
+    if op == OP_ADD { return 1 }
+    if op == OP_SUB { return 1 }
+    if op == OP_MUL { return 1 }
+    if op == OP_DIV { return 1 }
+    if op == OP_MOD { return 1 }
+    if op == OP_SHL { return 1 }
+    if op == OP_SHR { return 1 }
+    if op == OP_AND { return 1 }
+    if op == OP_OR { return 1 }
+    if op == OP_XOR { return 1 }
+    if op == OP_NOT { return 1 }
+    if op == OP_NEG { return 1 }
+    if op == OP_CMP { return 1 }
+    if op == OP_TEST { return 1 }
+    if op == OP_CMPI { return 1 }
+    if op == OP_JMP { return 1 }
+    if op == OP_JZ { return 1 }
+    if op == OP_JNZ { return 1 }
+    if op == OP_JG { return 1 }
+    if op == OP_JL { return 1 }
+    if op == OP_JGE { return 1 }
+    if op == OP_JLE { return 1 }
+    if op == OP_CALL { return 1 }
+    if op == OP_RET { return 1 }
+    if op == OP_PUSH { return 1 }
+    if op == OP_POP { return 1 }
+    if op == OP_PUSHI { return 1 }
+    if op == OP_PUSHF { return 1 }
+    if op == OP_IN { return 1 }
+    if op == OP_OUT { return 1 }
+    if op == OP_OUTS { return 1 }
+    if op == OP_SYS { return 1 }
+    if op == OP_MALLOC { return 1 }
+    if op == OP_FREE { return 1 }
+    if op == OP_COPY { return 1 }
+    if op == OP_SPAWN { return 1 }
+    if op == OP_YIELD { return 1 }
+    if op == OP_JOIN { return 1 }
+    if op == OP_SEND { return 1 }
+    if op == OP_RECV { return 1 }
+    return 0
+}
+
+func isa_opcode_name(op: int): str {
+    if op == OP_NOP { return "NOP" }
+    if op == OP_HALT { return "HALT" }
+    if op == OP_MOV { return "MOV" }
+    if op == OP_MOVI { return "MOVI" }
+    if op == OP_LOAD { return "LOAD" }
+    if op == OP_STORE { return "STORE" }
+    if op == OP_LOADI { return "LOADI" }
+    if op == OP_STOREI { return "STOREI" }
+    if op == OP_ADD { return "ADD" }
+    if op == OP_SUB { return "SUB" }
+    if op == OP_MUL { return "MUL" }
+    if op == OP_DIV { return "DIV" }
+    if op == OP_MOD { return "MOD" }
+    if op == OP_SHL { return "SHL" }
+    if op == OP_SHR { return "SHR" }
+    if op == OP_AND { return "AND" }
+    if op == OP_OR { return "OR" }
+    if op == OP_XOR { return "XOR" }
+    if op == OP_NOT { return "NOT" }
+    if op == OP_NEG { return "NEG" }
+    if op == OP_CMP { return "CMP" }
+    if op == OP_TEST { return "TEST" }
+    if op == OP_CMPI { return "CMPI" }
+    if op == OP_JMP { return "JMP" }
+    if op == OP_JZ { return "JZ" }
+    if op == OP_JNZ { return "JNZ" }
+    if op == OP_JG { return "JG" }
+    if op == OP_JL { return "JL" }
+    if op == OP_JGE { return "JGE" }
+    if op == OP_JLE { return "JLE" }
+    if op == OP_CALL { return "CALL" }
+    if op == OP_RET { return "RET" }
+    if op == OP_PUSH { return "PUSH" }
+    if op == OP_POP { return "POP" }
+    if op == OP_PUSHI { return "PUSHI" }
+    if op == OP_PUSHF { return "PUSHF" }
+    if op == OP_IN { return "IN" }
+    if op == OP_OUT { return "OUT" }
+    if op == OP_OUTS { return "OUTS" }
+    if op == OP_SYS { return "SYS" }
+    if op == OP_MALLOC { return "MALLOC" }
+    if op == OP_FREE { return "FREE" }
+    if op == OP_COPY { return "COPY" }
+    if op == OP_SPAWN { return "SPAWN" }
+    if op == OP_YIELD { return "YIELD" }
+    if op == OP_JOIN { return "JOIN" }
+    if op == OP_SEND { return "SEND" }
+    if op == OP_RECV { return "RECV" }
+    return "INVALID"
+}
