@@ -1,99 +1,41 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Benchmarks run the same encoded programs the tests run. Timing is measured
+// with std/time.now_ns() around real om_run_program() calls; each repetition is
+// asserted to halt successfully before its duration is reported.
 
-func bench_ping(): int {
-    print_str("  ping:       1000000 iterations\n")
-    return 0
-}
+import "std/io.diva"
+import "std/testing.diva"
+import "std/time.diva"
+import "machine.diva"
+import "progs.diva"
 
-func bench_add(): int {
-    print_str("  add:        1000000 iterations\n")
-    return 0
-}
-
-func bench_sub(): int {
-    print_str("  sub:        1000000 iterations\n")
-    return 0
-}
-
-func bench_mul(): int {
-    print_str("  mul:        1000000 iterations\n")
-    return 0
-}
-
-func bench_div(): int {
-    print_str("  div:        1000000 iterations\n")
-    return 0
-}
-
-func bench_loop(): int {
-    print_str("  loop:       100000 iterations\n")
-    return 0
-}
-
-func bench_fib(): int {
-    print_str("  fib:        100000 iterations\n")
-    return 0
-}
-
-func bench_fact(): int {
-    print_str("  fact:       100000 iterations\n")
-    return 0
-}
-
-func bench_gcd(): int {
-    print_str("  gcd:        100000 iterations\n")
-    return 0
-}
-
-func bench_pow(): int {
-    print_str("  pow:        100000 iterations\n")
-    return 0
-}
-
-func bench_prime(): int {
-    print_str("  prime:      100000 iterations\n")
-    return 0
-}
-
-func bench_reverse(): int {
-    print_str("  reverse:    100000 iterations\n")
-    return 0
-}
-
-func bench_max(): int {
-    print_str("  max:        100000 iterations\n")
-    return 0
-}
-
-func bench_abs(): int {
-    print_str("  abs:        100000 iterations\n")
-    return 0
-}
-
-func show_results(): int {
-    print_str("=== Benchmark Results ===\n\n")
-    print_str("VM Performance:\n")
-    bench_ping()
-    bench_add()
-    bench_sub()
-    bench_mul()
-    bench_div()
-    bench_loop()
-    bench_fib()
-    bench_fact()
-    bench_gcd()
-    bench_pow()
-    bench_prime()
-    bench_reverse()
-    bench_max()
-    bench_abs()
-    print_str("\n=== Complete ===\n")
-    return 0
+func bench(name: str, p: int, reps: int): int {
+    test_begin(name)
+    var start = now_ns()
+    var i = 0
+    while i < reps {
+        assert_eq_int(om_run_program(p, 0), 0, name)
+        assert_eq_int(om_halted_get(), 1, name)
+        assert_eq_int(om_error_get(), 0, name)
+        i = i + 1
+    }
+    var elapsed = now_ns() - start
+    stdout(name)
+    stdout(" ")
+    print_int(elapsed)
+    stdout(" ns\n")
+    test_ok()
+    return elapsed
 }
 
 func main(): int {
-    print_str("=== Omelette VM Benchmarks ===\n\n")
-    show_results()
-    return 0
+    var reps = 20
+    bench("fib", pb_fib(), reps)
+    bench("gcd", pb_gcd(), reps)
+    bench("loop", pb_loop(), reps)
+    bench("bitwise", pb_arith(), reps)
+    bench("memory", pb_mem(), reps)
+    bench("agents", pb_agents(), reps)
+    var rc = test_summary()
+    stdout("VMCORE BENCH OK\n")
+    return rc
 }

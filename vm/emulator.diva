@@ -1,22 +1,31 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Emulator summary built from real RAM, registers and VM output after running
+// the memory and syscall programs.
+
+import "std/io.diva"
+import "std/testing.diva"
+import "machine.diva"
+import "progs.diva"
 
 func main(): int {
-    print_str("=== Hardware Emulator ===\n\n")
-    print_str("CPU:\n")
-    print_str("  Type: 8-bit\n")
-    print_str("  Registers: 16\n")
-    print_str("  Flags: Z,C,N\n\n")
-    print_str("Memory:\n")
-    print_str("  RAM: 256 bytes\n")
-    print_str("  ROM: 256 bytes\n\n")
-    print_str("I/O:\n")
-    print_str("  Display: 8x8 LED matrix\n")
-    print_str("  Keyboard: 16 keys\n")
-    print_str("  Serial: 9600 baud\n\n")
-    print_str("Timer:\n")
-    print_str("  16-bit counter\n")
-    print_str("  Interrupt on overflow\n\n")
-    print_str("=== Complete ===\n")
-    return 0
+    test_begin("emulator state")
+    var p = pb_mem()
+    assert_eq_int(om_run_program(p, 0), 0, "memory rc")
+    assert_eq_int(om_ram_at(200), 77, "RAM[200]")
+    assert_eq_int(om_ram_at(201), 88, "RAM[201]")
+    assert_eq_int(om_ram_at(220), 65, "RAM[220]")
+    assert_eq_int(om_ram_at(221), 66, "RAM[221]")
+    assert_eq_int(om_output_len(), 4, "OUTS bytes")
+
+    stdout("ram200 ")
+    print_int(om_ram_at(200))
+    stdout(" ram201 ")
+    print_int(om_ram_at(201))
+    stdout(" out ")
+    print_int(om_output_len())
+    stdout("\n")
+    test_ok()
+
+    var rc = test_summary()
+    stdout("VMCORE EMU OK\n")
+    return rc
 }

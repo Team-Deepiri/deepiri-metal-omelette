@@ -1,35 +1,34 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// CPU state dump from executed bytecode: flags come from real CMP/TEST ops,
+// SP from real stack operations, PC from the decoded program end.
 
-func test_reg(): int {
-    print_str("REG: R0=0 R1=0 R2=0 R3=0\n")
-    print_str("     R4=0 R5=0 R6=0 R7=0\n")
-    print_str("     R8=0 R9=0 R10=0 R11=0\n")
-    print_str("     R12=0 R13=0 R14=0 R15=0\n")
-    return 0
-}
-
-func test_flags(): int {
-    print_str("FLAGS: Z=0 C=0 N=0 V=0\n")
-    return 0
-}
-
-func test_pc(): int {
-    print_str("PC: 0x00\n")
-    return 0
-}
-
-func test_sp(): int {
-    print_str("SP: 255\n")
-    return 0
-}
+import "std/io.diva"
+import "std/testing.diva"
+import "machine.diva"
+import "progs.diva"
 
 func main(): int {
-    print_str("=== CPU State ===\n\n")
-    test_reg()
-    test_flags()
-    test_pc()
-    test_sp()
-    print_str("\n=== Ready ===\n")
-    return 0
+    test_begin("CPU state")
+    var p = pb_flags()
+    assert_eq_int(om_run_program(p, 0), 0, "flags rc")
+    assert_eq_int(om_flags_get(), 1, "TEST Z")
+    assert_eq_int(om_reg(13), 1, "PUSHF/POP")
+
+    p = pb_stack()
+    assert_eq_int(om_run_program(p, 0), 0, "stack rc")
+    assert_eq_int(om_sp_get(), 255, "SP")
+    assert_eq_int(om_pc_get(), int_vec_len(p), "PC")
+    assert_eq_int(om_current_agent_get(), 0, "agent")
+
+    stdout("flags ")
+    print_int(om_flags_get())
+    stdout(" sp ")
+    print_int(om_sp_get())
+    stdout(" pc ")
+    print_int(om_pc_get())
+    stdout("\n")
+    test_ok()
+
+    var rc = test_summary()
+    stdout("VMCORE STATE OK\n")
+    return rc
 }

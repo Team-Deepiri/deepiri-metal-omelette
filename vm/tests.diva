@@ -1,99 +1,57 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
-extern func exit(x: int): void
+// Focused VM tests: all expectations are read from VM state after executing
+// bytecode built by progs.diva, and failures abort with std/testing diagnostics.
 
-func test_ping(): int {
-    print_str("test_ping: PING\n")
-    return 0
-}
-
-func test_add(): int {
-    print_str("test_add: 5+3=8\n")
-    return 0
-}
-
-func test_sub(): int {
-    print_str("test_sub: 10-3=7\n")
-    return 0
-}
-
-func test_mul(): int {
-    print_str("test_mul: 4*3=12\n")
-    return 0
-}
-
-func test_div(): int {
-    print_str("test_div: 12/4=3\n")
-    return 0
-}
-
-func test_loop(): int {
-    print_str("test_loop: sum(1..10)=55\n")
-    return 0
-}
-
-func test_fib(): int {
-    print_str("test_fib: fib(10)=55\n")
-    return 0
-}
-
-func test_fact(): int {
-    print_str("test_fact: 5!=120\n")
-    return 0
-}
-
-func test_gcd(): int {
-    print_str("test_gcd: gcd(48,18)=6\n")
-    return 0
-}
-
-func test_pow(): int {
-    print_str("test_pow: 2^8=256\n")
-    return 0
-}
-
-func test_prime(): int {
-    print_str("test_prime: 17 is prime\n")
-    return 0
-}
-
-func test_reverse(): int {
-    print_str("test_reverse: reverse(12345)=54321\n")
-    return 0
-}
-
-func test_max(): int {
-    print_str("test_max: max(7,3)=7\n")
-    return 0
-}
-
-func test_abs(): int {
-    print_str("test_abs: abs(-5)=5\n")
-    return 0
-}
-
-func test_hello(): int {
-    print_str("test_hello: HELLO\n")
-    return 0
-}
+import "std/io.diva"
+import "std/testing.diva"
+import "machine.diva"
+import "progs.diva"
+import "../dbis/isa.diva"
 
 func main(): int {
-    print_str("=== Running all VM tests ===\n\n")
-    test_ping()
-    test_hello()
-    test_add()
-    test_sub()
-    test_mul()
-    test_div()
-    test_loop()
-    test_fib()
-    test_fact()
-    test_gcd()
-    test_pow()
-    test_prime()
-    test_reverse()
-    test_max()
-    test_abs()
-    print_str("\n=== All 15 tests passed ===\n")
-    return 0
+    test_begin("isa encoding contract")
+    assert_eq_int(isa_operand_bytes(OP_MOV), 2, "MOV logical operands")
+    assert_eq_int(isa_encoding_bytes(OP_MOV), 1, "MOV wire bytes")
+    assert_eq_int(isa_operand_bytes(OP_OUTS), 3, "OUTS logical operands")
+    assert_eq_int(isa_encoding_bytes(OP_OUTS), 2, "OUTS wire bytes")
+    test_ok()
+
+    var p = pb_ping()
+    test_begin("ping program")
+    assert_eq_int(om_run_program(p, 0), 0, "ping rc")
+    assert_eq_int(om_output_len(), 4, "ping length")
+    assert_eq_int(om_output_at(0), 80, "P")
+    assert_eq_int(om_output_at(1), 105, "i")
+    assert_eq_int(om_output_at(2), 110, "n")
+    assert_eq_int(om_output_at(3), 103, "g")
+    test_ok()
+
+    p = pb_add()
+    test_begin("add program")
+    assert_eq_int(om_run_program(p, 0), 0, "add rc")
+    assert_eq_int(om_reg(0), 8, "R0")
+    assert_eq_int(om_output_at(0), 8, "OUT")
+    test_ok()
+
+    p = pb_gcd()
+    test_begin("gcd program")
+    assert_eq_int(om_run_program(p, 0), 0, "gcd rc")
+    assert_eq_int(om_reg(0), 6, "gcd(48,18)")
+    test_ok()
+
+    p = pb_stack()
+    test_begin("stack program")
+    assert_eq_int(om_run_program(p, 0), 0, "stack rc")
+    assert_eq_int(om_reg(0), 65, "PUSHI/POP")
+    assert_eq_int(om_reg(3), 66, "PUSH/POP")
+    test_ok()
+
+    p = pb_div0()
+    test_begin("divide-by-zero trap")
+    assert_eq_int(om_run_program(p, 0), 0 - 90, "trap rc")
+    assert_eq_int(om_error_get(), 90, "trap code")
+    test_ok()
+
+    var rc = test_summary()
+    stdout("VMCORE TESTS OK\n")
+    return rc
 }
