@@ -1,86 +1,37 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Real DBIS REPL CLI. Command parsing lives here; all behaviour comes from
+// tools/repl_lib.diva and the real VM.
 
-func show_header(): int {
-    print_str("=== DBIS REPL v0.3 ===\n")
-    print_str("Interactive bytecode assembler\n\n")
-    return 0
-}
+import "std/io.diva"
+import "std/host.diva"
+import "std/str.diva"
+import "../cli/omelette_lib.diva"
 
-func show_prompt(): int {
-    print_str("dbis> ")
-    return 0
-}
-
-func cmd_help(): int {
-    print_str("Commands:\n")
-    print_str("  .help    - Show this help\n")
-    print_str("  .load   - Load bytecode file\n")
-    print_str("  .run    - Run loaded program\n")
-    print_str("  .asm    - Assemble instruction\n")
-    print_str("  .disasm - Disassemble bytecode\n")
-    print_str("  .regs   - Show registers\n")
-    print_str("  .mem    - Show memory\n")
-    print_str("  .stack  - Show stack\n")
-    print_str("  .step   - Step one instruction\n")
-    print_str("  .quit   - Exit REPL\n\n")
-    return 0
-}
-
-func cmd_load(): int {
-    print_str(".load <file> - Load .dbis file\n")
-    print_str("  Loads and parses DBIS assembly\n\n")
-    return 0
-}
-
-func cmd_run(): int {
-    print_str(".run - Execute loaded program\n")
-    print_str("  Runs from current PC\n\n")
-    return 0
-}
-
-func cmd_asm(): int {
-    print_str(".asm <inst> - Assemble instruction\n")
-    print_str("  Example: .asm MOVI R0 80\n")
-    print_str("  Returns: 03 00 50\n\n")
-    return 0
-}
-
-func cmd_disasm(): int {
-    print_str(".disasm <bytes> - Disassemble\n")
-    print_str("  Example: .disasm 03 00 50\n")
-    print_str("  Returns: MOVI R0 80\n\n")
-    return 0
-}
-
-func cmd_regs(): int {
-    print_str(".regs - Show register state\n")
-    print_str("  Displays: R0-R15, PC, SP, Flags\n\n")
-    return 0
-}
-
-func cmd_mem(): int {
-    print_str(".mem [addr] - Show memory\n")
-    print_str("  Dumps memory or range\n\n")
-    return 0
-}
-
-func cmd_stack(): int {
-    print_str(".stack - Show stack contents\n")
-    print_str("  Displays stack from SP to base\n\n")
-    return 0
-}
-
-func cmd_step(): int {
-    print_str(".step - Execute one instruction\n")
-    print_str("  Steps and shows state\n\n")
+func usage(): int {
+    stderr("usage: repl [--script <file>]\n")
     return 0
 }
 
 func main(): int {
-    show_header()
-    show_prompt()
-    cmd_help()
-    print_str("=== Ready ===\n")
-    return 0
+    var argc = host_argc()
+    var script = ""
+    var i = 1
+    while i < argc {
+        var a = host_argv(i)
+        if (str_eq(a, "-h") == 1) | (str_eq(a, "--help") == 1) {
+            usage()
+            return 0
+        }
+        if str_eq(a, "--script") == 1 {
+            if i + 1 >= argc {
+                stderr("repl: --script needs a file\n")
+                return 1
+            }
+            script = host_argv(i + 1)
+            i = i + 2
+        } else {
+            stderr(str_concat("repl: unexpected argument: ", str_concat(a, "\n")))
+            return 1
+        }
+    }
+    return repl_run(script)
 }

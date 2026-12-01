@@ -1,0 +1,10 @@
+// Umbrella import for the CLI, debugger and REPL.
+//
+// Import order matters: session.diva is the only file that pulls in the VM,
+// ISA, assembler and disassembler. debugger_lib.diva and repl_lib.diva then
+// build on those symbols without re-importing the same files through a
+// different relative path (the loader dedupes imports by literal path string).
+
+import "session.diva"
+import "../tools/debugger_lib.diva"
+import "../tools/repl_lib.diva"
