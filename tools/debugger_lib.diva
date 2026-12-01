@@ -1,0 +1,623 @@
+// Real DBIS debugger library.
+//
+// Public API:
+//   dbg_init()
+//   dbg_load_path(path)          -> 0 ok, 1 error
+//   dbg_set_break(addr)          -> 0 ok, 1 error
+//   dbg_break_clear()
+//   dbg_step()                   -> 0 runnable, 1 halted, negative vm trap
+//   dbg_continue(limit)          -> 0 breakpoint, 1 halted, negative trap/-97 limit
+//   dbg_regs_text()
+//   dbg_mem_text(start, len)
+//   dbg_stack_text()
+//   dbg_watch_reg(r)
+//   dbg_watch_text()
+//   dbg_backtrace_text()
+//   dbg_state_text()
+//
+// Everything is derived from the real VM and the loaded program vector. The
+// shadow call stack is built by observing CALL/RET opcodes as they are stepped,
+// so backtraces reflect actual execution instead of a synthesized listing.
+
+import "std/io.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+// cli/omelette_lib.diva loads the VM, ISA and session before this file. Keeping
+// dbis/vm imports out of here avoids the loader resolving the same file through
+// two different relative path strings (it dedupes by literal path).
+
+var dbg_loaded = 0
+var dbg_last_error = ""
+var dbg_bps = 0
+var dbg_watch = 0
+var dbg_bt = 0
+var dbg_stop_reason = 1
+var dbg_out_pos = 0
+var dbg_resume_pc = 0 - 1
+
+func dbg_error(): str { return dbg_last_error }
+func dbg_is_loaded(): int { return dbg_loaded }
+func dbg_stop_reason_get(): int { return dbg_stop_reason }
+
+func dbg_ensure_vectors(): int {
+    if dbg_bps == 0 { dbg_bps = int_vec_new() }
+    if dbg_watch == 0 { dbg_watch = int_vec_new() }
+    if dbg_bt == 0 { dbg_bt = int_vec_new() }
+    return 0
+}
+
+func dbg_init(): int {
+    if dbg_bps != 0 { int_vec_free(dbg_bps) }
+    if dbg_watch != 0 { int_vec_free(dbg_watch) }
+    if dbg_bt != 0 { int_vec_free(dbg_bt) }
+    dbg_bps = int_vec_new()
+    dbg_watch = int_vec_new()
+    dbg_bt = int_vec_new()
+    dbg_loaded = 0
+    dbg_last_error = ""
+    dbg_stop_reason = 1
+    dbg_out_pos = 0
+    dbg_resume_pc = 0 - 1
+    return 0
+}
+
+func dbg_load_path(path: str): int {
+    dbg_last_error = ""
+    dbg_ensure_vectors()
+    var rc = session_load(path)
+    if rc != 0 {
+        dbg_last_error = session_error()
+        dbg_loaded = 0
+        return 1
+    }
+    om_reset()
+    om_load(session_prog_get())
+    dbg_loaded = 1
+    dbg_out_pos = 0
+    dbg_stop_reason = 1
+    dbg_resume_pc = 0 - 1
+
+    if dbg_bps != 0 { int_vec_free(dbg_bps) }
+    if dbg_watch != 0 { int_vec_free(dbg_watch) }
+    if dbg_bt != 0 { int_vec_free(dbg_bt) }
+    dbg_bps = int_vec_new()
+    dbg_watch = int_vec_new()
+    dbg_bt = int_vec_new()
+    return 0
+}
+
+func dbg_prog_len(): int {
+    return int_vec_len(session_prog_get())
+}
+
+func dbg_has_break(addr: int): int {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_bps)
+    var i = 0
+    while i < n {
+        if int_vec_get(dbg_bps, i) == addr { return 1 }
+        i = i + 1
+    }
+    return 0
+}
+
+func dbg_set_break(addr: int): int {
+    dbg_ensure_vectors()
+    if dbg_loaded == 0 {
+        dbg_last_error = "no program loaded"
+        return 1
+    }
+    var n = dbg_prog_len()
+    if (addr < 0) | (addr >= n) {
+        dbg_last_error = str_concat("breakpoint out of range: ", int_to_str(addr))
+        return 1
+    }
+    if dbg_has_break(addr) == 0 {
+        int_vec_push(dbg_bps, addr)
+    }
+    return 0
+}
+
+func dbg_break_clear(): int {
+    dbg_ensure_vectors()
+    int_vec_free(dbg_bps)
+    dbg_bps = int_vec_new()
+    return 0
+}
+
+func dbg_bt_pop(): int {
+    var n = int_vec_len(dbg_bt)
+    if n <= 0 { return 0 }
+    var nv = int_vec_new()
+    var i = 0
+    while i < n - 1 {
+        int_vec_push(nv, int_vec_get(dbg_bt, i))
+        i = i + 1
+    }
+    int_vec_free(dbg_bt)
+    dbg_bt = nv
+    return 0
+}
+
+// Observe CALL/RET before the VM executes them so the shadow call stack stays
+// in sync with the real stack.
+func dbg_track_pre(): int {
+    dbg_ensure_vectors()
+    var pc = om_pc_get()
+    var prog = session_prog_get()
+    var n = int_vec_len(prog)
+    if (pc < 0) | (pc >= n) { return 0 }
+    var op = int_vec_get(prog, pc)
+    if op == OP_CALL {
+        int_vec_push(dbg_bt, pc + 2)
+    }
+    if op == OP_RET {
+        dbg_bt_pop()
+    }
+    return 0
+}
+
+func dbg_step(): int {
+    dbg_ensure_vectors()
+    if dbg_loaded == 0 {
+        dbg_last_error = "no program loaded"
+        dbg_stop_reason = 3
+        return 0 - 1
+    }
+    if om_halted_get() == 1 {
+        dbg_stop_reason = 1
+        return 1
+    }
+    dbg_resume_pc = 0 - 1
+    dbg_track_pre()
+    var rc = om_step()
+    if rc < 0 {
+        dbg_last_error = str_concat("vm error ", int_to_str(0 - rc))
+        dbg_stop_reason = 3
+    }
+    if rc == 1 { dbg_stop_reason = 1 }
+    return rc
+}
+
+func dbg_continue(limit: int): int {
+    dbg_ensure_vectors()
+    if dbg_loaded == 0 {
+        dbg_last_error = "no program loaded"
+        dbg_stop_reason = 3
+        return 0 - 1
+    }
+    var cap = limit
+    if cap <= 0 { cap = 100000 }
+    var start = om_steps_get()
+    var done = 0
+    var ret = 0
+    // Resuming from a previous breakpoint executes the instruction at that
+    // address once instead of immediately re-triggering the same stop.
+    var skip = 0
+    if (dbg_resume_pc == om_pc_get()) & (dbg_has_break(om_pc_get()) == 1) { skip = 1 }
+    dbg_resume_pc = 0 - 1
+    while (done == 0) & (om_halted_get() == 0) {
+        var at_break = 0
+        if (skip == 0) & (dbg_has_break(om_pc_get()) == 1) { at_break = 1 }
+        if at_break == 1 {
+            dbg_stop_reason = 0
+            dbg_resume_pc = om_pc_get()
+            done = 1
+            ret = 0
+        } else {
+            skip = 0
+            var rc = dbg_step()
+            if rc < 0 {
+                done = 1
+                ret = rc
+            } else {
+                if rc == 1 {
+                    dbg_stop_reason = 1
+                    done = 1
+                    ret = 1
+                } else {
+                    if (om_steps_get() - start) >= cap {
+                        dbg_last_error = "step limit reached"
+                        dbg_stop_reason = 2
+                        done = 1
+                        ret = 0 - 97
+                    }
+                }
+            }
+        }
+    }
+    if om_halted_get() == 1 {
+        dbg_stop_reason = 1
+        ret = 1
+    }
+    return ret
+}
+
+func dbg_flush_output(): int {
+    var n = om_output_len()
+    if n > dbg_out_pos {
+        stdout(session_output_text(dbg_out_pos))
+        dbg_out_pos = n
+    }
+    return 0
+}
+
+func dbg_brief_text(): str {
+    var b = str_builder_new()
+    str_builder_append(b, "PC=")
+    str_builder_append(b, int_to_str(om_pc_get()))
+    str_builder_append(b, " SP=")
+    str_builder_append(b, int_to_str(om_sp_get()))
+    str_builder_append(b, " FLAGS=")
+    str_builder_append(b, int_to_str(om_flags_get()))
+    str_builder_append(b, " HALTED=")
+    str_builder_append(b, int_to_str(om_halted_get()))
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_regs_text(): str {
+    var b = str_builder_new()
+    var i = 0
+    while i < 16 {
+        str_builder_append(b, "R")
+        str_builder_append(b, int_to_str(i))
+        str_builder_append(b, "=")
+        str_builder_append(b, int_to_str(om_reg(i)))
+        str_builder_append(b, "\n")
+        i = i + 1
+    }
+    str_builder_append(b, "PC=")
+    str_builder_append(b, int_to_str(om_pc_get()))
+    str_builder_append(b, " SP=")
+    str_builder_append(b, int_to_str(om_sp_get()))
+    str_builder_append(b, " FLAGS=")
+    str_builder_append(b, int_to_str(om_flags_get()))
+    str_builder_append(b, "\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_mem_text(start: int, len: int): str {
+    dbg_last_error = ""
+    if (start < 0) | (start > 255) {
+        dbg_last_error = "memory address out of range"
+        return ""
+    }
+    var count = len
+    if count < 0 { count = 0 }
+    if start + count > 256 { count = 256 - start }
+    var b = str_builder_new()
+    var row = start
+    var end = start + count
+    while row < end {
+        str_builder_append(b, session_hex2(row))
+        str_builder_append(b, ":")
+        var j = 0
+        while (j < 16) & (row + j < end) {
+            str_builder_append(b, " ")
+            str_builder_append(b, session_hex2(om_ram_at(row + j)))
+            j = j + 1
+        }
+        str_builder_append(b, "\n")
+        row = row + 16
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_stack_text(): str {
+    var sp = om_sp_get()
+    var b = str_builder_new()
+    str_builder_append(b, "SP=")
+    str_builder_append(b, int_to_str(sp))
+    str_builder_append(b, "\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    if sp >= 255 { return str_concat(s, "(stack empty)\n") }
+    return str_concat(s, dbg_mem_text(sp, 255 - sp))
+}
+
+func dbg_watch_reg(r: int): int {
+    dbg_ensure_vectors()
+    if (r < 0) | (r > 15) {
+        dbg_last_error = "register out of range"
+        return 1
+    }
+    var n = int_vec_len(dbg_watch)
+    var i = 0
+    var found = 0
+    while i < n {
+        if int_vec_get(dbg_watch, i) == r { found = 1 }
+        i = i + 1
+    }
+    if found == 0 { int_vec_push(dbg_watch, r) }
+    return 0
+}
+
+func dbg_watch_text(): str {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_watch)
+    if n == 0 { return "(no watches)\n" }
+    var b = str_builder_new()
+    var i = 0
+    while i < n {
+        var r = int_vec_get(dbg_watch, i)
+        str_builder_append(b, "R")
+        str_builder_append(b, int_to_str(r))
+        str_builder_append(b, "=")
+        str_builder_append(b, int_to_str(om_reg(r)))
+        str_builder_append(b, "\n")
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_backtrace_text(): str {
+    dbg_ensure_vectors()
+    var b = str_builder_new()
+    str_builder_append(b, "#0 pc=0x")
+    str_builder_append(b, session_hex2(om_pc_get()))
+    str_builder_append(b, "\n")
+    var n = int_vec_len(dbg_bt)
+    var frame = 1
+    var i = n - 1
+    while i >= 0 {
+        str_builder_append(b, "#")
+        str_builder_append(b, int_to_str(frame))
+        str_builder_append(b, " return=0x")
+        str_builder_append(b, session_hex2(int_vec_get(dbg_bt, i)))
+        str_builder_append(b, "\n")
+        frame = frame + 1
+        i = i - 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_breaks_text(): str {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_bps)
+    if n == 0 { return "(none)" }
+    var b = str_builder_new()
+    var i = 0
+    while i < n {
+        if i > 0 { str_builder_append(b, " ") }
+        str_builder_append(b, "0x")
+        str_builder_append(b, session_hex2(int_vec_get(dbg_bps, i)))
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_watches_text(): str {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_watch)
+    if n == 0 { return "(none)" }
+    var b = str_builder_new()
+    var i = 0
+    while i < n {
+        if i > 0 { str_builder_append(b, " ") }
+        str_builder_append(b, "R")
+        str_builder_append(b, int_to_str(int_vec_get(dbg_watch, i)))
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_state_text(): str {
+    var b = str_builder_new()
+    str_builder_append(b, "program=")
+    str_builder_append(b, session_path_get())
+    str_builder_append(b, "\n")
+    str_builder_append(b, "loaded=")
+    str_builder_append(b, int_to_str(dbg_loaded))
+    str_builder_append(b, " halted=")
+    str_builder_append(b, int_to_str(om_halted_get()))
+    str_builder_append(b, " error=")
+    str_builder_append(b, int_to_str(om_error_get()))
+    str_builder_append(b, " pc=")
+    str_builder_append(b, int_to_str(om_pc_get()))
+    str_builder_append(b, " sp=")
+    str_builder_append(b, int_to_str(om_sp_get()))
+    str_builder_append(b, " flags=")
+    str_builder_append(b, int_to_str(om_flags_get()))
+    str_builder_append(b, " steps=")
+    str_builder_append(b, int_to_str(om_steps_get()))
+    str_builder_append(b, "\n")
+    str_builder_append(b, "breakpoints: ")
+    str_builder_append(b, dbg_breaks_text())
+    str_builder_append(b, "\nwatches: ")
+    str_builder_append(b, dbg_watches_text())
+    str_builder_append(b, "\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_help_text(): str {
+    var b = str_builder_new()
+    str_builder_append(b, "commands:\n")
+    str_builder_append(b, "  break <addr>       set breakpoint\n")
+    str_builder_append(b, "  step               execute one instruction\n")
+    str_builder_append(b, "  continue           run to breakpoint or halt\n")
+    str_builder_append(b, "  regs               show registers\n")
+    str_builder_append(b, "  mem <start> <len>  dump RAM\n")
+    str_builder_append(b, "  stack              dump the stack\n")
+    str_builder_append(b, "  watch <reg>        watch a register\n")
+    str_builder_append(b, "  backtrace          show real call frames\n")
+    str_builder_append(b, "  state              show VM state\n")
+    str_builder_append(b, "  quit               exit\n")
+    str_builder_append(b, "  help               this text\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_cmd_mem(rest: str): int {
+    var t1 = session_first_token(rest)
+    var after = session_rest(rest)
+    var t2 = session_first_token(after)
+    var start = session_parse_uint(t1)
+    var count = 16
+    if str_len(t2) > 0 {
+        count = session_parse_uint(t2)
+        if count < 0 {
+            stderr("debugger: invalid length\n")
+            return 1
+        }
+    }
+    if start < 0 {
+        stderr("debugger: invalid address\n")
+        return 1
+    }
+    var text = dbg_mem_text(start, count)
+    if str_len(dbg_error()) > 0 {
+        stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+        return 1
+    }
+    stdout(text)
+    return 0
+}
+
+// Returns 1 when the command asked to quit.
+func dbg_handle_line(raw: str): int {
+    var line = str_trim(raw)
+    if str_len(line) == 0 { return 0 }
+    if str_byte(line, 0) == 35 { return 0 }
+    var cmd = session_first_token(line)
+    var rest = session_rest(line)
+
+    if str_eq(cmd, "quit") == 1 {
+        stdout("bye\n")
+        return 1
+    }
+    if str_eq(cmd, "help") == 1 {
+        stdout(dbg_help_text())
+        return 0
+    }
+    if str_eq(cmd, "break") == 1 {
+        var addr = session_parse_uint(session_first_token(rest))
+        if addr < 0 {
+            stderr("debugger: usage: break <addr>\n")
+            return 0
+        }
+        if dbg_set_break(addr) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("breakpoint set at 0x", str_concat(session_hex2(addr), "\n")))
+        return 0
+    }
+    if str_eq(cmd, "step") == 1 {
+        var rc = dbg_step()
+        if rc < 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        dbg_flush_output()
+        stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+        return 0
+    }
+    if str_eq(cmd, "continue") == 1 {
+        var rc = dbg_continue(100000)
+        dbg_flush_output()
+        if rc < 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+        } else {
+            if rc == 1 {
+                stdout("halted\n")
+            } else {
+                stdout(str_concat("stopped at breakpoint pc=", str_concat(int_to_str(om_pc_get()), "\n")))
+            }
+        }
+        return 0
+    }
+    if str_eq(cmd, "regs") == 1 {
+        stdout(dbg_regs_text())
+        return 0
+    }
+    if str_eq(cmd, "mem") == 1 {
+        dbg_cmd_mem(rest)
+        return 0
+    }
+    if str_eq(cmd, "stack") == 1 {
+        stdout(dbg_stack_text())
+        return 0
+    }
+    if str_eq(cmd, "watch") == 1 {
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            stdout(dbg_watch_text())
+            return 0
+        }
+        var r = session_parse_reg(arg)
+        if r < 0 {
+            stderr("debugger: usage: watch <reg>\n")
+            return 0
+        }
+        dbg_watch_reg(r)
+        stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, "backtrace") == 1 {
+        stdout(dbg_backtrace_text())
+        return 0
+    }
+    if str_eq(cmd, "state") == 1 {
+        stdout(dbg_state_text())
+        return 0
+    }
+
+    stderr(str_concat("debugger: unknown command: ", str_concat(cmd, "\n")))
+    return 0
+}
+
+func dbg_read_commands(script_path: str): str {
+    if str_len(script_path) > 0 {
+        if (session_is_stdin_path(script_path) == 0) & (file_size(script_path) < 0) { return "" }
+        return read_file(script_path)
+    }
+    return read_file("/dev/stdin")
+}
+
+// Shared CLI entry point used by tools/debugger.diva and cli/omelette.diva.
+func dbg_run_cli(program: str, script_path: str): int {
+    dbg_init()
+    if dbg_load_path(program) != 0 {
+        stderr("debugger: ")
+        stderr(dbg_error())
+        stderr("\n")
+        return 1
+    }
+    stdout(str_concat("DBIS debugger - ", str_concat(session_path_get(), "\n")))
+    stdout("type 'help' for commands\n")
+
+    if (str_len(script_path) > 0) & (session_is_stdin_path(script_path) == 0) & (file_size(script_path) < 0) {
+        stderr(str_concat("debugger: failed to read '", str_concat(script_path, "'\n")))
+        return 1
+    }
+
+    var src = dbg_read_commands(script_path)
+    var nlines = session_line_count(src)
+    var i = 0
+    var quit = 0
+    while (i < nlines) & (quit == 0) {
+        quit = dbg_handle_line(session_line_at(src, i))
+        i = i + 1
+    }
+    dbg_flush_output()
+    return 0
+}

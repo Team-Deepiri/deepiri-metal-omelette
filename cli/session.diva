@@ -1,0 +1,310 @@
+// Shared CLI session helpers for the DBIS VM, assembler and debugger.
+//
+// The session owns one program vector. `session_load(path)` assembles .dbis
+// source in memory or reads raw bytecode, exactly like the VM's run_bin tool.
+// All other helpers here are small, state-free text/formatting utilities so the
+// CLI, debugger and REPL do not duplicate parsing code.
+
+import "std/io.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+// Keep dbis imports routed through the same literal directory as vm/machine.diva
+// so the loader's path-string dedupe sees dbis/isa.diva exactly once.
+import "../vm/../dbis/isa.diva"
+import "../vm/../dbis/asm_lib.diva"
+import "../vm/../dbis/disasm_lib.diva"
+import "../vm/machine.diva"
+
+var session_prog = 0
+var session_last_error = ""
+var session_last_path = ""
+
+func session_error(): str { return session_last_error }
+func session_prog_get(): int { return session_prog }
+func session_path_get(): str { return session_last_path }
+
+func session_is_dbis(path: str): int {
+    return str_ends_with(path, ".dbis")
+}
+
+func session_is_stdin_path(path: str): int {
+    return str_eq(path, "/dev/stdin")
+}
+
+func session_default_bin_path(path: str): str {
+    if str_ends_with(path, ".dbis") == 1 {
+        return str_concat(str_slice(path, 0, str_len(path) - 5), ".bin")
+    }
+    return str_concat(path, ".bin")
+}
+
+// Loads a .dbis source through the real assembler, or raw bytes for any other
+// extension. Returns 0 on success, 1 on failure (message in session_error()).
+func session_load(path: str): int {
+    session_last_error = ""
+    if session_prog != 0 { int_vec_free(session_prog) }
+    session_prog = int_vec_new()
+    session_last_path = ""
+
+    var sz = file_size(path)
+    if sz < 0 {
+        session_last_error = str_concat("failed to read '", str_concat(path, "'"))
+        return 1
+    }
+
+    if session_is_dbis(path) == 1 {
+        var src = read_file(path)
+        var bytes = asm_assemble(src)
+        if bytes == 0 {
+            if str_len(asm_error()) > 0 {
+                session_last_error = asm_error()
+            } else {
+                session_last_error = "assembly failed"
+            }
+            return 1
+        }
+        int_vec_free(session_prog)
+        session_prog = bytes
+        session_last_path = path
+        return 0
+    }
+
+    var raw = read_file(path)
+    var i = 0
+    while i < sz {
+        int_vec_push(session_prog, str_byte(raw, i))
+        i = i + 1
+    }
+    session_last_path = path
+    return 0
+}
+
+// Assemble in_path to out_path. Returns the byte count, or -1 on failure.
+func session_assemble(in_path: str, out_path: str): int {
+    session_last_error = ""
+    if file_size(in_path) < 0 {
+        session_last_error = str_concat("failed to read '", str_concat(in_path, "'"))
+        return 0 - 1
+    }
+    var src = read_file(in_path)
+    var bytes = asm_assemble(src)
+    if bytes == 0 {
+        if str_len(asm_error()) > 0 {
+            session_last_error = asm_error()
+        } else {
+            session_last_error = "assembly failed"
+        }
+        return 0 - 1
+    }
+    var rc = asm_write_bytes(out_path, bytes)
+    if rc != 0 {
+        if str_len(asm_error()) > 0 {
+            session_last_error = asm_error()
+        } else {
+            session_last_error = str_concat("failed to write '", str_concat(out_path, "'"))
+        }
+        int_vec_free(bytes)
+        return 0 - 1
+    }
+    var n = int_vec_len(bytes)
+    int_vec_free(bytes)
+    return n
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+func session_is_space(c: int): int {
+    if c == 32 { return 1 }
+    if c == 9 { return 1 }
+    if c == 13 { return 1 }
+    if c == 10 { return 1 }
+    return 0
+}
+
+func session_first_token(line: str): str {
+    var t = str_trim(line)
+    var n = str_len(t)
+    var i = 0
+    while i < n {
+        if session_is_space(str_byte(t, i)) == 1 { return str_slice(t, 0, i) }
+        i = i + 1
+    }
+    return t
+}
+
+func session_rest(line: str): str {
+    var t = str_trim(line)
+    var n = str_len(t)
+    var i = 0
+    while i < n {
+        if session_is_space(str_byte(t, i)) == 1 {
+            var j = i
+            while j < n {
+                if session_is_space(str_byte(t, j)) == 0 {
+                    return str_slice(t, j, n - j)
+                }
+                j = j + 1
+            }
+            return ""
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+func session_line_count(src: str): int {
+    var n = str_len(src)
+    var lines = 1
+    var i = 0
+    while i < n {
+        if str_byte(src, i) == 10 { lines = lines + 1 }
+        i = i + 1
+    }
+    return lines
+}
+
+// Returns one line without its newline or a trailing CR.
+func session_line_at(src: str, idx: int): str {
+    var n = str_len(src)
+    var cur = 0
+    var start = 0
+    var i = 0
+    while i < n {
+        if str_byte(src, i) == 10 {
+            if cur == idx {
+                var ln = i - start
+                if (ln > 0) & (str_byte(src, start + ln - 1) == 13) { ln = ln - 1 }
+                return str_slice(src, start, ln)
+            }
+            cur = cur + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if cur == idx {
+        var ln2 = n - start
+        if (ln2 > 0) & (str_byte(src, start + ln2 - 1) == 13) { ln2 = ln2 - 1 }
+        return str_slice(src, start, ln2)
+    }
+    return ""
+}
+
+// Parses a non-negative decimal or 0x-prefixed hex integer. Returns -1 on
+// malformed input.
+func session_parse_uint(s: str): int {
+    var t = str_trim(s)
+    var n = str_len(t)
+    if n == 0 { return 0 - 1 }
+    var i = 0
+    var base = 10
+    if n >= 2 {
+        if str_byte(t, 0) == 48 {
+            var x = str_byte(t, 1)
+            if (x == 120) | (x == 88) {
+                base = 16
+                i = 2
+            }
+        }
+    }
+    if i >= n { return 0 - 1 }
+    var val = 0
+    var any = 0
+    while i < n {
+        var c = str_byte(t, i)
+        var d = 0 - 1
+        if (c >= 48) & (c <= 57) { d = c - 48 }
+        if base == 16 {
+            if (c >= 65) & (c <= 70) { d = c - 55 }
+            if (c >= 97) & (c <= 102) { d = c - 87 }
+        }
+        if d < 0 { return 0 - 1 }
+        val = val * base + d
+        any = 1
+        i = i + 1
+    }
+    if any == 0 { return 0 - 1 }
+    return val
+}
+
+// Accepts "R3", "r3" or "3". Returns -1 when invalid.
+func session_parse_reg(s: str): int {
+    var t = str_trim(s)
+    var n = str_len(t)
+    if n == 0 { return 0 - 1 }
+    var i = 0
+    var c0 = str_byte(t, 0)
+    if (c0 == 82) | (c0 == 114) { i = 1 }
+    if i >= n { return 0 - 1 }
+    var v = session_parse_uint(str_slice(t, i, n - i))
+    if (v < 0) | (v > 15) { return 0 - 1 }
+    return v
+}
+
+func session_hex_digit(v: int): str {
+    var x = v
+    while x < 0 { x = x + 16 }
+    x = x - (x / 16) * 16
+    if x == 0 { return "0" }
+    if x == 1 { return "1" }
+    if x == 2 { return "2" }
+    if x == 3 { return "3" }
+    if x == 4 { return "4" }
+    if x == 5 { return "5" }
+    if x == 6 { return "6" }
+    if x == 7 { return "7" }
+    if x == 8 { return "8" }
+    if x == 9 { return "9" }
+    if x == 10 { return "A" }
+    if x == 11 { return "B" }
+    if x == 12 { return "C" }
+    if x == 13 { return "D" }
+    if x == 14 { return "E" }
+    return "F"
+}
+
+func session_hex2(v: int): str {
+    var x = v
+    while x < 0 { x = x + 256 }
+    x = x - (x / 256) * 256
+    var hi = x / 16
+    var lo = x - hi * 16
+    return str_concat(session_hex_digit(hi), session_hex_digit(lo))
+}
+
+// One-byte rendering of a VM output byte. Printable ASCII is preserved;
+// newline/tab are real; other control bytes render as empty so the stream
+// stays readable without inventing placeholder text.
+func session_char(v: int): str {
+    var x = v
+    if x == 10 { return "\n" }
+    if x == 9 { return "\t" }
+    if (x >= 32) & (x <= 126) {
+        return str_slice(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", x - 32, 1)
+    }
+    return ""
+}
+
+// Text of VM output from byte index `from` to the current end.
+func session_output_text(from: int): str {
+    var n = om_output_len()
+    var b = str_builder_new()
+    var i = from
+    if i < 0 { i = 0 }
+    while i < n {
+        str_builder_append(b, session_char(om_output_at(i)))
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func session_output_last_byte(): int {
+    var n = om_output_len()
+    if n == 0 { return 0 - 1 }
+    return om_output_at(n - 1)
+}

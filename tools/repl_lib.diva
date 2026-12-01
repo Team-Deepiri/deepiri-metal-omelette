@@ -1,0 +1,277 @@
+// Real DBIS REPL, shared by tools/repl.diva and `omelette repl`.
+//
+// The REPL drives the same VM/assembler/disassembler and debugger library as
+// the CLI. It reads a --script file when supplied, otherwise it slurps
+// /dev/stdin exactly once. Prompts appear only in the non-script path.
+
+import "std/io.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+// cli/omelette_lib.diva loads the session and debugger before this file; the
+// merged unit already has the VM, ISA, assembler and disassembler symbols.
+
+func repl_help_text(): str {
+    var b = str_builder_new()
+    str_builder_append(b, "commands:\n")
+    str_builder_append(b, "  .help                 show this help\n")
+    str_builder_append(b, "  .load <path>          load .dbis or raw .bin\n")
+    str_builder_append(b, "  .asm <in.dbis>        assemble to <in>.bin\n")
+    str_builder_append(b, "  .disasm [path]        disassemble a file or loaded program\n")
+    str_builder_append(b, "  .run [limit]          run to breakpoint or halt\n")
+    str_builder_append(b, "  .step                 execute one instruction\n")
+    str_builder_append(b, "  .regs                 show registers\n")
+    str_builder_append(b, "  .mem <start> <len>    dump RAM\n")
+    str_builder_append(b, "  .stack                dump the stack\n")
+    str_builder_append(b, "  .break <addr>         set a breakpoint\n")
+    str_builder_append(b, "  .watch <reg>          watch a register\n")
+    str_builder_append(b, "  .state                show VM state\n")
+    str_builder_append(b, "  .quit                 exit\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func repl_flush_output(): int {
+    var before = dbg_out_pos
+    dbg_flush_output()
+    if dbg_out_pos > before {
+        if session_output_last_byte() != 10 { stdout("\n") }
+    }
+    return 0
+}
+
+func repl_cmd_load(rest: str): int {
+    var path = str_trim(rest)
+    if str_len(path) == 0 {
+        stderr("repl: usage: .load <path>\n")
+        return 0
+    }
+    if dbg_load_path(path) != 0 {
+        stderr("repl: ")
+        stderr(dbg_error())
+        stderr("\n")
+        return 0
+    }
+    stdout(str_concat("loaded ", str_concat(session_path_get(), "\n")))
+    stdout(str_concat(int_to_str(dbg_prog_len()), " bytes\n"))
+    return 0
+}
+
+func repl_cmd_asm(rest: str): int {
+    var in_path = str_trim(rest)
+    if str_len(in_path) == 0 {
+        stderr("repl: usage: .asm <in.dbis>\n")
+        return 0
+    }
+    var out_path = session_default_bin_path(in_path)
+    var n = session_assemble(in_path, out_path)
+    if n < 0 {
+        stderr("repl: ")
+        stderr(session_error())
+        stderr("\n")
+        return 0
+    }
+    stdout(str_concat("assembled ", str_concat(int_to_str(n), str_concat(" bytes -> ", str_concat(out_path, "\n")))))
+    return 0
+}
+
+func repl_cmd_disasm(rest: str): int {
+    var path = str_trim(rest)
+    var listing = ""
+    if str_len(path) > 0 {
+        listing = disasm_file(path)
+    } else {
+        if dbg_is_loaded() == 0 {
+            stderr("repl: no program loaded\n")
+            return 0
+        }
+        listing = disasm_decode(session_prog_get())
+    }
+    if str_len(disasm_error()) > 0 {
+        stderr("repl: ")
+        stderr(disasm_error())
+        stderr("\n")
+        return 0
+    }
+    stdout(listing)
+    return 0
+}
+
+func repl_cmd_mem(rest: str): int {
+    var t1 = session_first_token(rest)
+    var after = session_rest(rest)
+    var t2 = session_first_token(after)
+    var start = session_parse_uint(t1)
+    var count = 16
+    if str_len(t2) > 0 {
+        count = session_parse_uint(t2)
+        if count < 0 {
+            stderr("repl: invalid length\n")
+            return 0
+        }
+    }
+    if start < 0 {
+        stderr("repl: usage: .mem <start> <len>\n")
+        return 0
+    }
+    var text = dbg_mem_text(start, count)
+    if str_len(dbg_error()) > 0 {
+        stderr("repl: ")
+        stderr(dbg_error())
+        stderr("\n")
+        return 0
+    }
+    stdout(text)
+    return 0
+}
+
+// Returns 1 when the command asked to quit.
+func repl_handle_line(raw: str): int {
+    var line = str_trim(raw)
+    if str_len(line) == 0 { return 0 }
+    if str_byte(line, 0) != 46 {
+        stderr(str_concat("repl: unknown command: ", str_concat(line, "\n")))
+        return 0
+    }
+    var cmd = session_first_token(line)
+    var rest = session_rest(line)
+
+    if str_eq(cmd, ".quit") == 1 {
+        stdout("bye\n")
+        return 1
+    }
+    if str_eq(cmd, ".help") == 1 {
+        stdout(repl_help_text())
+        return 0
+    }
+    if str_eq(cmd, ".load") == 1 {
+        repl_cmd_load(rest)
+        return 0
+    }
+    if str_eq(cmd, ".asm") == 1 {
+        repl_cmd_asm(rest)
+        return 0
+    }
+    if str_eq(cmd, ".disasm") == 1 {
+        repl_cmd_disasm(rest)
+        return 0
+    }
+    if str_eq(cmd, ".run") == 1 {
+        if dbg_is_loaded() == 0 {
+            stderr("repl: no program loaded\n")
+            return 0
+        }
+        var limit = 100000
+        if str_len(str_trim(rest)) > 0 {
+            limit = session_parse_uint(session_first_token(rest))
+            if limit < 0 {
+                stderr("repl: invalid limit\n")
+                return 0
+            }
+        }
+        var rc = dbg_continue(limit)
+        repl_flush_output()
+        if rc < 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+        } else {
+            if rc == 0 {
+                stdout(str_concat("[breakpoint at pc=", str_concat(int_to_str(om_pc_get()), "]\n")))
+            }
+            if dbg_stop_reason_get() == 2 {
+                stderr("repl: step limit reached\n")
+            }
+        }
+        return 0
+    }
+    if str_eq(cmd, ".step") == 1 {
+        if dbg_is_loaded() == 0 {
+            stderr("repl: no program loaded\n")
+            return 0
+        }
+        var src = dbg_step()
+        repl_flush_output()
+        if src < 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+        } else {
+            stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+        }
+        return 0
+    }
+    if str_eq(cmd, ".regs") == 1 {
+        stdout(dbg_regs_text())
+        return 0
+    }
+    if str_eq(cmd, ".mem") == 1 {
+        repl_cmd_mem(rest)
+        return 0
+    }
+    if str_eq(cmd, ".stack") == 1 {
+        stdout(dbg_stack_text())
+        return 0
+    }
+    if str_eq(cmd, ".break") == 1 {
+        var addr = session_parse_uint(session_first_token(rest))
+        if addr < 0 {
+            stderr("repl: usage: .break <addr>\n")
+            return 0
+        }
+        if dbg_set_break(addr) != 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("breakpoint set at 0x", str_concat(session_hex2(addr), "\n")))
+        return 0
+    }
+    if str_eq(cmd, ".watch") == 1 {
+        var r = session_parse_reg(session_first_token(rest))
+        if r < 0 {
+            stderr("repl: usage: .watch <reg>\n")
+            return 0
+        }
+        dbg_watch_reg(r)
+        stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, ".state") == 1 {
+        stdout(dbg_state_text())
+        return 0
+    }
+
+    stderr(str_concat("repl: unknown command: ", str_concat(cmd, "\n")))
+    return 0
+}
+
+func repl_read_source(script_path: str): str {
+    if str_len(script_path) > 0 {
+        if (session_is_stdin_path(script_path) == 0) & (file_size(script_path) < 0) { return "" }
+        return read_file(script_path)
+    }
+    return read_file("/dev/stdin")
+}
+
+func repl_run(script_path: str): int {
+    var script_mode = 0
+    if str_len(script_path) > 0 { script_mode = 1 }
+
+    dbg_init()
+    stdout("DBIS REPL v0.3\n")
+    stdout("type .help for commands\n")
+
+    if (script_mode == 1) & (session_is_stdin_path(script_path) == 0) & (file_size(script_path) < 0) {
+        stderr(str_concat("repl: failed to read '", str_concat(script_path, "'\n")))
+        return 1
+    }
+
+    var src = repl_read_source(script_path)
+    var nlines = session_line_count(src)
+    var i = 0
+    var quit = 0
+    while (i < nlines) & (quit == 0) {
+        if script_mode == 0 { stdout("dbis> ") }
+        quit = repl_handle_line(session_line_at(src, i))
+        i = i + 1
+    }
+    return 0
+}
