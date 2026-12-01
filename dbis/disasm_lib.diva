@@ -1,0 +1,228 @@
+// Real DBIS v0.3 disassembler.
+//
+// API:
+//   disasm_decode(bytes: int): str - listing or "" on error
+//   disasm_file(path: str): str
+//   disasm_error(): str
+
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+import "isa.diva"
+
+var dis_last_error = ""
+
+func disasm_error(): str { return dis_last_error }
+
+func dis_set_error(msg: str): int {
+    dis_last_error = msg
+    return 0
+}
+
+func dis_hex_digit(v: int): str {
+    var x = v
+    while x < 0 { x = x + 16 }
+    x = x - (x / 16) * 16
+    if x == 0 { return "0" }
+    if x == 1 { return "1" }
+    if x == 2 { return "2" }
+    if x == 3 { return "3" }
+    if x == 4 { return "4" }
+    if x == 5 { return "5" }
+    if x == 6 { return "6" }
+    if x == 7 { return "7" }
+    if x == 8 { return "8" }
+    if x == 9 { return "9" }
+    if x == 10 { return "A" }
+    if x == 11 { return "B" }
+    if x == 12 { return "C" }
+    if x == 13 { return "D" }
+    if x == 14 { return "E" }
+    return "F"
+}
+
+func dis_hex2(v: int): str {
+    var x = v
+    while x < 0 { x = x + 256 }
+    x = x - (x / 256) * 256
+    var hi = x / 16
+    var lo = x - hi * 16
+    return str_concat(dis_hex_digit(hi), dis_hex_digit(lo))
+}
+
+func dis_hex4(v: int): str {
+    var x = v
+    while x < 0 { x = x + 65536 }
+    x = x - (x / 65536) * 65536
+    var b1 = x / 4096
+    var r1 = x - b1 * 4096
+    var b2 = r1 / 256
+    var r2 = r1 - b2 * 256
+    var b3 = r2 / 16
+    var b4 = r2 - b3 * 16
+    var s = str_builder_new()
+    str_builder_append(s, dis_hex_digit(b1))
+    str_builder_append(s, dis_hex_digit(b2))
+    str_builder_append(s, dis_hex_digit(b3))
+    str_builder_append(s, dis_hex_digit(b4))
+    var r = str_builder_to_str(s)
+    str_builder_free(s)
+    return r
+}
+
+func dis_u8(v: int): int {
+    var x = v
+    while x < 0 { x = x + 256 }
+    return x - (x / 256) * 256
+}
+
+func dis_reg(r: int): str {
+    return str_concat("R", int_to_str(r))
+}
+
+func dis_get(bytes: int, idx: int): int {
+    return dis_u8(int_vec_get(bytes, idx))
+}
+
+func dis_push_str(out: int, s: str): int {
+    // out is str_builder handle
+    str_builder_append(out, s)
+    return 0
+}
+
+
+func dis_encoding_bytes_vm(op: int): int {
+    return isa_encoding_bytes(op)
+}
+
+func disasm_decode(bytes: int): str {
+    dis_last_error = ""
+    if bytes == 0 {
+        dis_set_error("null byte vector")
+        return ""
+    }
+    var n = int_vec_len(bytes)
+    var out = str_builder_new()
+    var pc = 0
+    var ok = 1
+    while (pc < n) & (ok == 1) {
+        var op = dis_get(bytes, pc)
+        var enc = 0
+        if isa_valid_opcode(op) == 0 {
+            var eb = str_builder_new()
+            str_builder_append(eb, "invalid opcode 0x")
+            str_builder_append(eb, dis_hex2(op))
+            str_builder_append(eb, " at offset ")
+            str_builder_append(eb, int_to_str(pc))
+            dis_last_error = str_builder_to_str(eb)
+            str_builder_free(eb)
+            ok = 0
+        } else {
+            enc = dis_encoding_bytes_vm(op)
+            if pc + 1 + enc > n {
+                var tb = str_builder_new()
+                str_builder_append(tb, "truncated instruction at offset ")
+                str_builder_append(tb, int_to_str(pc))
+                dis_last_error = str_builder_to_str(tb)
+                str_builder_free(tb)
+                ok = 0
+            } else {
+                // address
+                str_builder_append(out, dis_hex4(pc))
+                str_builder_append(out, ": ")
+                // bytes
+                str_builder_append(out, dis_hex2(op))
+                if enc >= 1 {
+                    str_builder_append(out, " ")
+                    str_builder_append(out, dis_hex2(dis_get(bytes, pc + 1)))
+                } else {
+                    str_builder_append(out, "   ")
+                }
+                if enc >= 2 {
+                    str_builder_append(out, " ")
+                    str_builder_append(out, dis_hex2(dis_get(bytes, pc + 2)))
+                } else {
+                    str_builder_append(out, "   ")
+                }
+                str_builder_append(out, "   ")
+                str_builder_append(out, isa_opcode_name(op))
+
+                // operands
+                if enc == 0 {
+                    // nothing
+                    str_builder_append(out, "")
+                } else {
+                    str_builder_append(out, " ")
+                    var b1 = dis_get(bytes, pc + 1)
+                    var b2 = 0
+                    if enc >= 2 { b2 = dis_get(bytes, pc + 2) }
+                    var rd = b1 / 16
+                    var rs = b1 - rd * 16
+
+                    // SYS: single imm byte
+                    if op == OP_SYS {
+                        str_builder_append(out, int_to_str(b1))
+                    } else {
+                        // one-byte forms
+                        if (op == OP_NOT) | (op == OP_NEG) | (op == OP_PUSH) | (op == OP_POP) | (op == OP_FREE) | (op == OP_IN) | (op == OP_OUT) | (op == OP_RECV) {
+                            str_builder_append(out, dis_reg(b1))
+                        } else {
+                            if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) {
+                                str_builder_append(out, int_to_str(b1))
+                                str_builder_append(out, "          ; -> 0x")
+                                str_builder_append(out, dis_hex2(b1))
+                            } else {
+                                if (op == OP_MOVI) | (op == OP_LOADI) | (op == OP_STOREI) | (op == OP_CMPI) | (op == OP_PUSHI) | (op == OP_MALLOC) | (op == OP_JOIN) {
+                                    str_builder_append(out, dis_reg(b1))
+                                    str_builder_append(out, ", ")
+                                    str_builder_append(out, int_to_str(b2))
+                                } else {
+                                    if (op == OP_OUTS) | (op == OP_COPY) {
+                                        str_builder_append(out, dis_reg(rd))
+                                        str_builder_append(out, ", ")
+                                        str_builder_append(out, dis_reg(rs))
+                                        str_builder_append(out, ", ")
+                                        str_builder_append(out, int_to_str(b2))
+                                    } else {
+                                        str_builder_append(out, dis_reg(rd))
+                                        str_builder_append(out, ", ")
+                                        str_builder_append(out, dis_reg(rs))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                str_builder_append(out, "\n")
+                pc = pc + 1 + enc
+            }
+        }
+    }
+    if ok == 0 {
+        str_builder_free(out)
+        return ""
+    }
+    var r = str_builder_to_str(out)
+    str_builder_free(out)
+    return r
+}
+
+func disasm_file(path: str): str {
+    dis_last_error = ""
+    var sz = file_size(path)
+    if sz < 0 {
+        dis_set_error(str_concat("failed to read '", str_concat(path, "'")))
+        return ""
+    }
+    var src = read_file(path)
+    var bytes = int_vec_new()
+    var i = 0
+    while i < sz {
+        int_vec_push(bytes, str_byte(src, i))
+        i = i + 1
+    }
+    var r = disasm_decode(bytes)
+    int_vec_free(bytes)
+    return r
+}

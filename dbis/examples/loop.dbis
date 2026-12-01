@@ -3,15 +3,14 @@
 
 MOVI R0, 0
 MOVI R1, 1
-MOVI R2, 10
+MOVI R2, 11
 
 LOOP:
     CMP R1, R2
     JZ DONE
     ADD R0, R1
-    MOVI R2, 1
-    ADD R1, R2
-    MOVI R2, 10
+    MOVI R3, 1
+    ADD R1, R3
     JMP LOOP
 
 DONE:

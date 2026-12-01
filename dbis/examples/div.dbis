@@ -1,0 +1,8 @@
+# div.diva - DBIS assembly source
+# Computes: 12 / 4 = 3
+
+MOVI R0, 12
+MOVI R1, 4
+DIV R0, R1
+OUT R0
+HALT
