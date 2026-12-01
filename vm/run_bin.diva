@@ -1,0 +1,43 @@
+import "std/io.diva"
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+import "machine.diva"
+
+func usage(): int {
+    stdout("usage: run_bin <file.bin>\n")
+    return 0
+}
+
+func main(): int {
+    var argc = host_argc()
+    if argc < 2 {
+        usage()
+        return 0
+    }
+    var path = host_argv(1)
+    var sz = file_size(path)
+    if sz < 0 {
+        stderr("failed to read file\n")
+        return 1
+    }
+    var src = read_file(path)
+    var prog = int_vec_new()
+    var i = 0
+    while i < sz {
+        int_vec_push(prog, str_byte(src, i))
+        i = i + 1
+    }
+    var rc = om_run_program(prog, 100000)
+    if rc != 0 {
+        stderr("vm error: ")
+        stderr(int_to_str(om_error_get()))
+        stderr("\n")
+        int_vec_free(prog)
+        return 1
+    }
+    om_output_print()
+    int_vec_free(prog)
+    return 0
+}

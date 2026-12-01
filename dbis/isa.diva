@@ -98,11 +98,10 @@ func isa_operand_bytes(op: int): int {
     if op == OP_JGE { return 1 }
     if op == OP_JLE { return 1 }
     if op == OP_CALL { return 1 }
-    if op == OP_PUSHI { return 1 }
+    if op == OP_PUSHI { return 2 }
 
     if op == OP_OUTS { return 3 }
     if op == OP_COPY { return 3 }
-    if op == OP_SEND { return 3 }
     return 2
 }
 
@@ -111,6 +110,13 @@ func isa_encoding_bytes(op: int): int {
     if isa_operand_bytes(op) == 0 { return 0 }
     if op == OP_OUTS { return 2 }
     if op == OP_COPY { return 2 }
+    if op == OP_MOVI { return 2 }
+    if op == OP_LOADI { return 2 }
+    if op == OP_STOREI { return 2 }
+    if op == OP_CMPI { return 2 }
+    if op == OP_PUSHI { return 2 }
+    if op == OP_MALLOC { return 2 }
+    if op == OP_JOIN { return 2 }
     return 1
 }
 

@@ -1,0 +1,8 @@
+# mul.diva - DBIS assembly source
+# Computes: 4 * 3 = 12
+
+MOVI R0, 4
+MOVI R1, 3
+MUL R0, R1
+OUT R0
+HALT

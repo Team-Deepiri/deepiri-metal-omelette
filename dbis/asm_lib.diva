@@ -1,0 +1,840 @@
+// Real DBIS v0.3 two-pass assembler.
+//
+// API:
+//   asm_assemble(source: str): int   - int_vec of bytes, or 0 on error
+//   asm_error(): str
+//   asm_assemble_file(in_path, out_path): int - 0 success, 1 error
+//   asm_write_bytes(path, bytes): int - 0 success, 1 error
+//
+// Pseudo-immediates:
+//   CMP Rd, imm  -> CMPI Rd, imm
+//   MOV Rd, imm  -> MOVI Rd, imm
+//   ADD/SUB/MUL/DIV/MOD/SHL/SHR/AND/OR/XOR Rd, imm -> MOVI R15, imm; OP Rd,R15
+// R15 is reserved only for this pseudo-expansion.
+
+import "std/host.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+import "isa.diva"
+
+var asm_last_error = ""
+var asm_ops_count = 0
+var asm_ops_blob = ""
+
+func asm_error(): str { return asm_last_error }
+
+func asm_set_error(msg: str): int {
+    asm_last_error = msg
+    return 0
+}
+
+func asm_error_line(line: int, msg: str): int {
+    var b = str_builder_new()
+    str_builder_append(b, "line ")
+    str_builder_append(b, int_to_str(line))
+    str_builder_append(b, ": ")
+    str_builder_append(b, msg)
+    asm_last_error = str_builder_to_str(b)
+    str_builder_free(b)
+    return 0
+}
+
+func asm_is_space(c: int): int {
+    if c == 32 { return 1 }
+    if c == 9 { return 1 }
+    if c == 13 { return 1 }
+    if c == 10 { return 1 }
+    return 0
+}
+
+func asm_char_upper(c: int): int {
+    return str_to_upper_byte(c)
+}
+
+func asm_eq_ci(a: str, b: str): int {
+    if str_len(a) != str_len(b) { return 0 }
+    var i = 0
+    while i < str_len(a) {
+        if asm_char_upper(str_byte(a, i)) != asm_char_upper(str_byte(b, i)) { return 0 }
+        i = i + 1
+    }
+    return 1
+}
+
+func asm_upper(s: str): str {
+    // Kept for compatibility: case-insensitive lookups use asm_eq_ci instead.
+    return s
+}
+
+func asm_strip_comment(line: str): str {
+    var n = str_len(line)
+    var i = 0
+    while i < n {
+        var c = str_byte(line, i)
+        if c == 35 { return str_slice(line, 0, i) }
+        if c == 47 {
+            if i + 1 < n {
+                if str_byte(line, i + 1) == 47 { return str_slice(line, 0, i) }
+            }
+        }
+        i = i + 1
+    }
+    return line
+}
+
+func asm_is_ident_start(c: int): int {
+    if str_is_alpha(c) == 1 { return 1 }
+    if c == 95 { return 1 }
+    if c == 46 { return 1 }
+    return 0
+}
+
+func asm_is_ident_char(c: int): int {
+    if str_is_alnum(c) == 1 { return 1 }
+    if c == 95 { return 1 }
+    if c == 46 { return 1 }
+    return 0
+}
+
+// Returns 1 if ok, 0 if not. Result in out_val[0].
+func asm_parse_int(s: str, out_val: int): int {
+    var t = str_trim(s)
+    var n = str_len(t)
+    if n == 0 { return 0 }
+    var neg = 0
+    var i = 0
+    if str_byte(t, 0) == 45 {
+        neg = 1
+        i = 1
+    }
+    if i >= n { return 0 }
+    var val = 0
+    if i + 1 < n {
+        if str_byte(t, i) == 48 {
+            var x = str_byte(t, i + 1)
+            if (x == 120) | (x == 88) {
+                i = i + 2
+                if i >= n { return 0 }
+                var any = 0
+                while i < n {
+                    var c = str_byte(t, i)
+                    var d = 0 - 1
+                    if (c >= 48) & (c <= 57) { d = c - 48 }
+                    if (c >= 65) & (c <= 70) { d = c - 55 }
+                    if (c >= 97) & (c <= 102) { d = c - 87 }
+                    if d < 0 { return 0 }
+                    val = val * 16 + d
+                    any = 1
+                    i = i + 1
+                }
+                if any == 0 { return 0 }
+                if neg == 1 { val = 0 - val }
+                int_vec_push(out_val, val)
+                return 1
+            }
+        }
+    }
+    var anyd = 0
+    while i < n {
+        var c2 = str_byte(t, i)
+        if (c2 < 48) | (c2 > 57) { return 0 }
+        val = val * 10 + (c2 - 48)
+        anyd = 1
+        i = i + 1
+    }
+    if anyd == 0 { return 0 }
+    if neg == 1 { val = 0 - val }
+    int_vec_push(out_val, val)
+    return 1
+}
+
+func asm_parse_reg(token: str, line: int): int {
+    var t = str_trim(token)
+    var n = str_len(t)
+    if n < 2 {
+        asm_error_line(line, str_concat("expected register, got '", str_concat(token, "'")))
+        return 0 - 1
+    }
+    var r0 = str_byte(t, 0)
+    if (r0 != 82) & (r0 != 114) {
+        asm_error_line(line, str_concat("expected register, got '", str_concat(token, "'")))
+        return 0 - 1
+    }
+    var num = str_slice(t, 1, n - 1)
+    var okv = int_vec_new()
+    var ok = asm_parse_int(num, okv)
+    var r = 0
+    if ok == 1 { r = int_vec_get(okv, 0) }
+    int_vec_free(okv)
+    if ok == 0 {
+        asm_error_line(line, str_concat("expected register, got '", str_concat(token, "'")))
+        return 0 - 1
+    }
+    if (r < 0) | (r > 15) {
+        asm_error_line(line, "register out of range")
+        return 0 - 1
+    }
+    return r
+}
+
+func asm_split_operands(s: str): int {
+    var b = str_builder_new()
+    var n = str_len(s)
+    var i = 0
+    var count = 0
+    while i < n {
+        var donews = 0
+        while (i < n) & (donews == 0) {
+            if asm_is_space(str_byte(s, i)) == 1 { i = i + 1 } else { donews = 1 }
+        }
+        if i < n {
+            var start = i
+            var doneop = 0
+            while (i < n) & (doneop == 0) {
+                if str_byte(s, i) == 44 { doneop = 1 } else { i = i + 1 }
+            }
+            var tok = str_trim(str_slice(s, start, i - start))
+            if str_len(tok) > 0 {
+                if count > 0 { str_builder_append(b, "\n") }
+                str_builder_append(b, tok)
+                count = count + 1
+            }
+            if i < n {
+                if str_byte(s, i) == 44 { i = i + 1 }
+            }
+        }
+    }
+    asm_ops_count = count
+    asm_ops_blob = str_builder_to_str(b)
+    str_builder_free(b)
+    return count
+}
+
+func asm_op_get(idx: int): str {
+    var n = str_len(asm_ops_blob)
+    var cur = 0
+    var start = 0
+    var i = 0
+    while i < n {
+        if str_byte(asm_ops_blob, i) == 10 {
+            if cur == idx { return str_slice(asm_ops_blob, start, i - start) }
+            cur = cur + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if cur == idx { return str_slice(asm_ops_blob, start, n - start) }
+    return ""
+}
+
+
+// Label table encoded as newline-separated names in asm_lbl_names, addresses in asm_lbl_addrs int_vec.
+var asm_lbl_names = ""
+var asm_lbl_addrs = 0
+var asm_lbl_count = 0
+
+func asm_lbl_reset(): int {
+    asm_lbl_names = ""
+    if asm_lbl_addrs != 0 { int_vec_free(asm_lbl_addrs) }
+    asm_lbl_addrs = int_vec_new()
+    asm_lbl_count = 0
+    return 0
+}
+
+func asm_lbl_name_at(idx: int): str {
+    var n = str_len(asm_lbl_names)
+    var cur = 0
+    var start = 0
+    var i = 0
+    while i < n {
+        if str_byte(asm_lbl_names, i) == 10 {
+            if cur == idx { return str_slice(asm_lbl_names, start, i - start) }
+            cur = cur + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if cur == idx { return str_slice(asm_lbl_names, start, n - start) }
+    return ""
+}
+
+func asm_lbl_find(name: str): int {
+    var i = 0
+    while i < asm_lbl_count {
+        if str_eq(asm_lbl_name_at(i), name) == 1 { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+func asm_lbl_add(name: str, addr: int, line: int): int {
+    if asm_lbl_find(name) >= 0 {
+        asm_error_line(line, str_concat("duplicate label '", str_concat(name, "'")))
+        return 1
+    }
+    var b = str_builder_new()
+    if asm_lbl_count > 0 {
+        str_builder_append(b, asm_lbl_names)
+        str_builder_append(b, "\n")
+    }
+    str_builder_append(b, name)
+    asm_lbl_names = str_builder_to_str(b)
+    str_builder_free(b)
+    int_vec_push(asm_lbl_addrs, addr)
+    asm_lbl_count = asm_lbl_count + 1
+    return 0
+}
+
+func asm_lbl_addr(name: str): int {
+    var idx = asm_lbl_find(name)
+    if idx < 0 { return 0 - 1 }
+    return int_vec_get(asm_lbl_addrs, idx)
+}
+
+// Operand forms
+const AF_NONE = 0
+const AF_REG = 1
+const AF_REG_REG = 2
+const AF_REG_IMM = 3
+const AF_ADDR = 4
+const AF_REG_REG_IMM = 5   // OUTS/COPY: rd, rs, n
+const AF_JOIN = 8          // JOIN rd, id
+const AF_SYS = 9           // SYS id
+
+func asm_mnemonic_form(op: int): int {
+    if (op == OP_NOP) | (op == OP_HALT) | (op == OP_RET) | (op == OP_PUSHF) | (op == OP_YIELD) { return AF_NONE }
+    if (op == OP_NOT) | (op == OP_NEG) | (op == OP_PUSH) | (op == OP_POP) | (op == OP_FREE) | (op == OP_IN) | (op == OP_OUT) | (op == OP_RECV) { return AF_REG }
+    if (op == OP_MOV) | (op == OP_LOAD) | (op == OP_STORE) | (op == OP_ADD) | (op == OP_SUB) | (op == OP_MUL) | (op == OP_DIV) | (op == OP_MOD) | (op == OP_SHL) | (op == OP_SHR) | (op == OP_AND) | (op == OP_OR) | (op == OP_XOR) | (op == OP_CMP) | (op == OP_TEST) | (op == OP_SEND) | (op == OP_SPAWN) { return AF_REG_REG }
+    if (op == OP_MOVI) | (op == OP_LOADI) | (op == OP_STOREI) | (op == OP_CMPI) | (op == OP_PUSHI) | (op == OP_MALLOC) { return AF_REG_IMM }
+    if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) { return AF_ADDR }
+    if (op == OP_OUTS) | (op == OP_COPY) { return AF_REG_REG_IMM }
+    if op == OP_JOIN { return AF_JOIN }
+    if op == OP_SYS { return AF_SYS }
+    return 0 - 1
+}
+
+func asm_lookup_mnemonic(name: str): int {
+    var u = asm_upper(name)
+    if asm_eq_ci(u, "NOP") == 1 { return OP_NOP }
+    if asm_eq_ci(u, "HALT") == 1 { return OP_HALT }
+    if asm_eq_ci(u, "MOV") == 1 { return OP_MOV }
+    if asm_eq_ci(u, "MOVI") == 1 { return OP_MOVI }
+    if asm_eq_ci(u, "LOAD") == 1 { return OP_LOAD }
+    if asm_eq_ci(u, "STORE") == 1 { return OP_STORE }
+    if asm_eq_ci(u, "LOADI") == 1 { return OP_LOADI }
+    if asm_eq_ci(u, "STOREI") == 1 { return OP_STOREI }
+    if asm_eq_ci(u, "ADD") == 1 { return OP_ADD }
+    if asm_eq_ci(u, "SUB") == 1 { return OP_SUB }
+    if asm_eq_ci(u, "MUL") == 1 { return OP_MUL }
+    if asm_eq_ci(u, "DIV") == 1 { return OP_DIV }
+    if asm_eq_ci(u, "MOD") == 1 { return OP_MOD }
+    if asm_eq_ci(u, "SHL") == 1 { return OP_SHL }
+    if asm_eq_ci(u, "SHR") == 1 { return OP_SHR }
+    if asm_eq_ci(u, "AND") == 1 { return OP_AND }
+    if asm_eq_ci(u, "OR") == 1 { return OP_OR }
+    if asm_eq_ci(u, "XOR") == 1 { return OP_XOR }
+    if asm_eq_ci(u, "NOT") == 1 { return OP_NOT }
+    if asm_eq_ci(u, "NEG") == 1 { return OP_NEG }
+    if asm_eq_ci(u, "CMP") == 1 { return OP_CMP }
+    if asm_eq_ci(u, "TEST") == 1 { return OP_TEST }
+    if asm_eq_ci(u, "CMPI") == 1 { return OP_CMPI }
+    if asm_eq_ci(u, "JMP") == 1 { return OP_JMP }
+    if asm_eq_ci(u, "JZ") == 1 { return OP_JZ }
+    if asm_eq_ci(u, "JNZ") == 1 { return OP_JNZ }
+    if asm_eq_ci(u, "JG") == 1 { return OP_JG }
+    if asm_eq_ci(u, "JL") == 1 { return OP_JL }
+    if asm_eq_ci(u, "JGE") == 1 { return OP_JGE }
+    if asm_eq_ci(u, "JLE") == 1 { return OP_JLE }
+    if asm_eq_ci(u, "CALL") == 1 { return OP_CALL }
+    if asm_eq_ci(u, "RET") == 1 { return OP_RET }
+    if asm_eq_ci(u, "PUSH") == 1 { return OP_PUSH }
+    if asm_eq_ci(u, "POP") == 1 { return OP_POP }
+    if asm_eq_ci(u, "PUSHI") == 1 { return OP_PUSHI }
+    if asm_eq_ci(u, "PUSHF") == 1 { return OP_PUSHF }
+    if asm_eq_ci(u, "IN") == 1 { return OP_IN }
+    if asm_eq_ci(u, "OUT") == 1 { return OP_OUT }
+    if asm_eq_ci(u, "OUTS") == 1 { return OP_OUTS }
+    if asm_eq_ci(u, "SYS") == 1 { return OP_SYS }
+    if asm_eq_ci(u, "MALLOC") == 1 { return OP_MALLOC }
+    if asm_eq_ci(u, "FREE") == 1 { return OP_FREE }
+    if asm_eq_ci(u, "COPY") == 1 { return OP_COPY }
+    if asm_eq_ci(u, "SPAWN") == 1 { return OP_SPAWN }
+    if asm_eq_ci(u, "YIELD") == 1 { return OP_YIELD }
+    if asm_eq_ci(u, "JOIN") == 1 { return OP_JOIN }
+    if asm_eq_ci(u, "SEND") == 1 { return OP_SEND }
+    if asm_eq_ci(u, "RECV") == 1 { return OP_RECV }
+    return 0 - 1
+}
+
+func asm_is_alu(op: int): int {
+    if op == OP_ADD { return 1 }
+    if op == OP_SUB { return 1 }
+    if op == OP_MUL { return 1 }
+    if op == OP_DIV { return 1 }
+    if op == OP_MOD { return 1 }
+    if op == OP_SHL { return 1 }
+    if op == OP_SHR { return 1 }
+    if op == OP_AND { return 1 }
+    if op == OP_OR { return 1 }
+    if op == OP_XOR { return 1 }
+    return 0
+}
+
+func asm_operand_is_imm(tok: str): int {
+    var t = str_trim(tok)
+    if str_len(t) == 0 { return 0 }
+    var c = str_byte(t, 0)
+    if c == 45 { return 1 } // minus
+    if (c >= 48) & (c <= 57) { return 1 }
+    // label-like identifier is not immediate
+    return 0
+}
+
+func asm_operand_is_reg(tok: str): int {
+    var t = str_trim(tok)
+    if str_len(t) < 2 { return 0 }
+    var r0 = str_byte(t, 0)
+    if (r0 != 82) & (r0 != 114) { return 0 }
+    var c1 = str_byte(t, 1)
+    if (c1 < 48) | (c1 > 57) { return 0 }
+    return 1
+}
+
+func asm_resolve_imm_or_label(tok: str, line: int, out_val: int): int {
+    var t = str_trim(tok)
+    var okv = int_vec_new()
+    var ok = asm_parse_int(t, okv)
+    if ok == 1 {
+        int_vec_push(out_val, int_vec_get(okv, 0))
+        int_vec_free(okv)
+        return 1
+    }
+    int_vec_free(okv)
+    // label
+    var addr = asm_lbl_addr(t)
+    if addr < 0 {
+        asm_error_line(line, str_concat("undefined label '", str_concat(t, "'")))
+        return 0
+    }
+    int_vec_push(out_val, addr)
+    return 1
+}
+
+func asm_emit_byte(out: int, b: int): int {
+    var v = b
+    // normalize to 0..255 for byte storage
+    while v < 0 { v = v + 256 }
+    v = v - (v / 256) * 256
+    int_vec_push(out, v)
+    return 0
+}
+
+func asm_encoding_bytes_vm(op: int): int {
+    return isa_encoding_bytes(op)
+}
+
+func asm_instr_size(mn: str, ops_count: int, op0: str, op1: str): int {
+    // returns byte size, or -1 on error (error already set with generic msg; caller may override with line)
+    var u = asm_upper(mn)
+    if asm_eq_ci(u, ".DBIS") == 1 { return 0 }
+    var op = asm_lookup_mnemonic(u)
+    if op < 0 { return 0 - 1 }
+    var form = asm_mnemonic_form(op)
+
+    // Pseudo expansions
+    if (op == OP_CMP) & (ops_count == 2) {
+        if asm_operand_is_imm(op1) == 1 { return asm_encoding_bytes_vm(OP_CMPI) + 1 }
+    }
+    if (op == OP_MOV) & (ops_count == 2) {
+        if asm_operand_is_imm(op1) == 1 { return asm_encoding_bytes_vm(OP_MOVI) + 1 }
+    }
+    if (asm_is_alu(op) == 1) & (ops_count == 2) {
+        if asm_operand_is_imm(op1) == 1 {
+            // MOVI R15, imm + OP Rd, R15
+            return (asm_encoding_bytes_vm(OP_MOVI) + 1) + (asm_encoding_bytes_vm(op) + 1)
+        }
+    }
+    // JMP label already fits AF_ADDR
+    return asm_encoding_bytes_vm(op) + 1
+}
+
+func asm_check_reg_range(r: int, line: int): int {
+    if r < 0 { return 1 }
+    if r > 15 {
+        asm_error_line(line, "register out of range")
+        return 1
+    }
+    return 0
+}
+
+func asm_count_lines(src: str): int {
+    var n = str_len(src)
+    var lines = 1
+    var i = 0
+    while i < n {
+        if str_byte(src, i) == 10 { lines = lines + 1 }
+        i = i + 1
+    }
+    return lines
+}
+
+func asm_get_line(src: str, idx: int): str {
+    var n = str_len(src)
+    var cur = 0
+    var start = 0
+    var i = 0
+    while i < n {
+        if str_byte(src, i) == 10 {
+            if cur == idx { return str_slice(src, start, i - start) }
+            cur = cur + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if cur == idx { return str_slice(src, start, n - start) }
+    return ""
+}
+
+func asm_first_token(line: str): str {
+    var t = str_trim(line)
+    var n = str_len(t)
+    var i = 0
+    while i < n {
+        if asm_is_space(str_byte(t, i)) == 1 { return str_slice(t, 0, i) }
+        i = i + 1
+    }
+    return t
+}
+
+func asm_rest_after_first(line: str): str {
+    var t = str_trim(line)
+    var n = str_len(t)
+    var i = 0
+    while i < n {
+        if asm_is_space(str_byte(t, i)) == 1 {
+            var j = i
+            while j < n {
+                if asm_is_space(str_byte(t, j)) == 0 { return str_slice(t, j, n - j) }
+                j = j + 1
+            }
+            return ""
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// Splits "LABEL: rest" or "LABEL:". Returns 1 if label found, sets asm_ops_blob=name, asm_ops_count as flag? No.
+// Use globals: asm_lbl_found, asm_lbl_name_g, asm_lbl_rest
+var asm_lbl_found = 0
+var asm_lbl_name_g = ""
+var asm_lbl_rest = ""
+
+func asm_split_label(line: str): int {
+    asm_lbl_found = 0
+    asm_lbl_name_g = ""
+    asm_lbl_rest = ""
+    var t = str_trim(line)
+    var n = str_len(t)
+    if n == 0 { return 0 }
+    if asm_is_ident_start(str_byte(t, 0)) == 0 { return 0 }
+    var i = 1
+    while i < n {
+        var c = str_byte(t, i)
+        if c == 58 {
+            // label
+            var name = str_slice(t, 0, i)
+            var rest = ""
+            if i + 1 < n { rest = str_trim(str_slice(t, i + 1, n - (i + 1))) }
+            asm_lbl_found = 1
+            asm_lbl_name_g = name
+            asm_lbl_rest = rest
+            return 1
+        }
+        if asm_is_ident_char(c) == 0 { return 0 }
+        i = i + 1
+    }
+    return 0
+}
+
+func asm_pass1(src: str): int {
+    asm_lbl_reset()
+    var nlines = asm_count_lines(src)
+    var addr = 0
+    var li = 0
+    var ok = 1
+    while (li < nlines) & (ok == 1) {
+        var raw = asm_get_line(src, li)
+        var line_no = li + 1
+        var line = str_trim(asm_strip_comment(raw))
+        if str_len(line) > 0 {
+            asm_split_label(line)
+            var rest = line
+            if asm_lbl_found == 1 {
+                if asm_lbl_add(asm_lbl_name_g, addr, line_no) != 0 { ok = 0 }
+                rest = asm_lbl_rest
+            }
+            if (ok == 1) & (str_len(str_trim(rest)) > 0) {
+                var mn = asm_first_token(rest)
+                var ops_str = asm_rest_after_first(rest)
+                var umn = asm_upper(mn)
+                if asm_eq_ci(umn, ".DBIS") == 0 {
+                    var op = asm_lookup_mnemonic(umn)
+                    if op < 0 {
+                        asm_error_line(line_no, str_concat("unknown mnemonic '", str_concat(mn, "'")))
+                        ok = 0
+                    } else {
+                        asm_split_operands(ops_str)
+                        var sz = asm_instr_size(umn, asm_ops_count, asm_op_get(0), asm_op_get(1))
+                        if sz < 0 {
+                            asm_error_line(line_no, str_concat("unknown mnemonic '", str_concat(mn, "'")))
+                            ok = 0
+                        } else {
+                            addr = addr + sz
+                        }
+                    }
+                }
+            }
+        }
+        li = li + 1
+    }
+    if ok == 1 { return 0 }
+    return 1
+}
+
+func asm_encode_reg_pair(rd: int, rs: int): int {
+    return rd * 16 + rs
+}
+
+func asm_expect_ops(line: int, got: int, want: int, mn: str): int {
+    if got == want { return 0 }
+    var b = str_builder_new()
+    str_builder_append(b, "wrong operand count for '")
+    str_builder_append(b, mn)
+    str_builder_append(b, "'")
+    asm_error_line(line, str_builder_to_str(b))
+    str_builder_free(b)
+    return 1
+}
+
+func asm_emit_op_none(out: int, op: int): int {
+    asm_emit_byte(out, op)
+    return 0
+}
+
+func asm_emit_op_reg(out: int, op: int, rd: int): int {
+    asm_emit_byte(out, op)
+    asm_emit_byte(out, rd)
+    return 0
+}
+
+func asm_emit_op_reg_imm(out: int, op: int, rd: int, imm: int): int {
+    asm_emit_byte(out, op)
+    asm_emit_byte(out, rd)
+    asm_emit_byte(out, imm)
+    return 0
+}
+
+func asm_emit_op_pair(out: int, op: int, rd: int, rs: int): int {
+    asm_emit_byte(out, op)
+    asm_emit_byte(out, asm_encode_reg_pair(rd, rs))
+    return 0
+}
+
+func asm_emit_op_pair_imm(out: int, op: int, rd: int, rs: int, imm: int): int {
+    asm_emit_byte(out, op)
+    asm_emit_byte(out, asm_encode_reg_pair(rd, rs))
+    asm_emit_byte(out, imm)
+    return 0
+}
+
+func asm_encode_instr(out: int, line_no: int, mn: str, ops_s: str): int {
+    var umn = asm_upper(mn)
+    if asm_eq_ci(umn, ".DBIS") == 1 { return 0 }
+    var op = asm_lookup_mnemonic(umn)
+    if op < 0 {
+        asm_error_line(line_no, str_concat("unknown mnemonic '", str_concat(mn, "'")))
+        return 1
+    }
+    asm_split_operands(ops_s)
+    var nops = asm_ops_count
+
+    // Pseudo-immediates
+    if (op == OP_CMP) & (nops == 2) {
+        if asm_operand_is_imm(asm_op_get(1)) == 1 {
+            var rd = asm_parse_reg(asm_op_get(0), line_no)
+            if rd < 0 { return 1 }
+            var ov = int_vec_new()
+            if asm_resolve_imm_or_label(asm_op_get(1), line_no, ov) == 0 { int_vec_free(ov); return 1 }
+            var imm = int_vec_get(ov, 0)
+            int_vec_free(ov)
+            asm_emit_op_reg_imm(out, OP_CMPI, rd, imm)
+            return 0
+        }
+    }
+    if (op == OP_MOV) & (nops == 2) {
+        if asm_operand_is_imm(asm_op_get(1)) == 1 {
+            var rd2 = asm_parse_reg(asm_op_get(0), line_no)
+            if rd2 < 0 { return 1 }
+            var ov2 = int_vec_new()
+            if asm_resolve_imm_or_label(asm_op_get(1), line_no, ov2) == 0 { int_vec_free(ov2); return 1 }
+            var imm2 = int_vec_get(ov2, 0)
+            int_vec_free(ov2)
+            asm_emit_op_reg_imm(out, OP_MOVI, rd2, imm2)
+            return 0
+        }
+    }
+    if (asm_is_alu(op) == 1) & (nops == 2) {
+        if asm_operand_is_imm(asm_op_get(1)) == 1 {
+            var rd3 = asm_parse_reg(asm_op_get(0), line_no)
+            if rd3 < 0 { return 1 }
+            var ov3 = int_vec_new()
+            if asm_resolve_imm_or_label(asm_op_get(1), line_no, ov3) == 0 { int_vec_free(ov3); return 1 }
+            var imm3 = int_vec_get(ov3, 0)
+            int_vec_free(ov3)
+            asm_emit_op_reg_imm(out, OP_MOVI, 15, imm3)
+            asm_emit_op_pair(out, op, rd3, 15)
+            return 0
+        }
+    }
+
+    var form = asm_mnemonic_form(op)
+    if form == AF_NONE {
+        if asm_expect_ops(line_no, nops, 0, umn) != 0 { return 1 }
+        asm_emit_op_none(out, op)
+        return 0
+    }
+    if form == AF_REG {
+        if asm_expect_ops(line_no, nops, 1, umn) != 0 { return 1 }
+        var r = asm_parse_reg(asm_op_get(0), line_no)
+        if r < 0 { return 1 }
+        asm_emit_op_reg(out, op, r)
+        return 0
+    }
+    if form == AF_REG_REG {
+        if asm_expect_ops(line_no, nops, 2, umn) != 0 { return 1 }
+        var rd4 = asm_parse_reg(asm_op_get(0), line_no)
+        if rd4 < 0 { return 1 }
+        var rs4 = asm_parse_reg(asm_op_get(1), line_no)
+        if rs4 < 0 { return 1 }
+        asm_emit_op_pair(out, op, rd4, rs4)
+        return 0
+    }
+    if form == AF_REG_IMM {
+        if asm_expect_ops(line_no, nops, 2, umn) != 0 { return 1 }
+        var rd5 = asm_parse_reg(asm_op_get(0), line_no)
+        if rd5 < 0 { return 1 }
+        var ov5 = int_vec_new()
+        if asm_resolve_imm_or_label(asm_op_get(1), line_no, ov5) == 0 { int_vec_free(ov5); return 1 }
+        asm_emit_op_reg_imm(out, op, rd5, int_vec_get(ov5, 0))
+        int_vec_free(ov5)
+        return 0
+    }
+    if form == AF_ADDR {
+        if asm_expect_ops(line_no, nops, 1, umn) != 0 { return 1 }
+        var ov6 = int_vec_new()
+        if asm_resolve_imm_or_label(asm_op_get(0), line_no, ov6) == 0 { int_vec_free(ov6); return 1 }
+        asm_emit_byte(out, op)
+        asm_emit_byte(out, int_vec_get(ov6, 0))
+        int_vec_free(ov6)
+        return 0
+    }
+    if form == AF_REG_REG_IMM {
+        if asm_expect_ops(line_no, nops, 3, umn) != 0 { return 1 }
+        var rd6 = asm_parse_reg(asm_op_get(0), line_no)
+        if rd6 < 0 { return 1 }
+        var rs6 = asm_parse_reg(asm_op_get(1), line_no)
+        if rs6 < 0 { return 1 }
+        var ov7 = int_vec_new()
+        if asm_resolve_imm_or_label(asm_op_get(2), line_no, ov7) == 0 { int_vec_free(ov7); return 1 }
+        asm_emit_op_pair_imm(out, op, rd6, rs6, int_vec_get(ov7, 0))
+        int_vec_free(ov7)
+        return 0
+    }
+    if form == AF_JOIN {
+        if asm_expect_ops(line_no, nops, 2, umn) != 0 { return 1 }
+        var rd7 = asm_parse_reg(asm_op_get(0), line_no)
+        if rd7 < 0 { return 1 }
+        var ov8 = int_vec_new()
+        if asm_resolve_imm_or_label(asm_op_get(1), line_no, ov8) == 0 { int_vec_free(ov8); return 1 }
+        asm_emit_op_reg_imm(out, op, rd7, int_vec_get(ov8, 0))
+        int_vec_free(ov8)
+        return 0
+    }
+    if form == AF_SYS {
+        if asm_expect_ops(line_no, nops, 1, umn) != 0 { return 1 }
+        var ov9 = int_vec_new()
+        if asm_resolve_imm_or_label(asm_op_get(0), line_no, ov9) == 0 { int_vec_free(ov9); return 1 }
+        asm_emit_byte(out, OP_SYS)
+        asm_emit_byte(out, int_vec_get(ov9, 0))
+        int_vec_free(ov9)
+        return 0
+    }
+
+    asm_error_line(line_no, str_concat("unsupported mnemonic '", str_concat(mn, "'")))
+    return 1
+}
+
+func asm_assemble(source: str): int {
+    asm_last_error = ""
+    if asm_pass1(source) != 0 { return 0 }
+    var out = int_vec_new()
+    var nlines = asm_count_lines(source)
+    var li = 0
+    var ok = 1
+    while (li < nlines) & (ok == 1) {
+        var raw = asm_get_line(source, li)
+        var line_no = li + 1
+        var line = str_trim(asm_strip_comment(raw))
+        if str_len(line) > 0 {
+            asm_split_label(line)
+            var rest = line
+            if asm_lbl_found == 1 { rest = asm_lbl_rest }
+            if str_len(str_trim(rest)) > 0 {
+                var mn = asm_first_token(rest)
+                var ops_s = asm_rest_after_first(rest)
+                if asm_encode_instr(out, line_no, mn, ops_s) != 0 { ok = 0 }
+            }
+        }
+        li = li + 1
+    }
+    if ok == 0 {
+        int_vec_free(out)
+        return 0
+    }
+    return out
+}
+
+func asm_write_bytes(path: str, bytes: int): int {
+    var n = int_vec_len(bytes)
+    var rc = write_elf_chunk(path, bytes, 0, n, 1)
+    if rc != 0 {
+        asm_set_error(str_concat("failed to write '", str_concat(path, "'")))
+        return 1
+    }
+    var sz = file_size(path)
+    if sz < 0 {
+        asm_set_error(str_concat("failed to stat '", str_concat(path, "'")))
+        return 1
+    }
+    if sz != n {
+        asm_set_error(str_concat("short write for '", str_concat(path, "'")))
+        return 1
+    }
+    return 0
+}
+
+func asm_assemble_file(in_path: str, out_path: str): int {
+    var in_sz = file_size(in_path)
+    if in_sz < 0 {
+        asm_set_error(str_concat("failed to read '", str_concat(in_path, "'")))
+        return 1
+    }
+    var src = read_file(in_path)
+    var bytes = asm_assemble(src)
+    if bytes == 0 { return 1 }
+    var rc = asm_write_bytes(out_path, bytes)
+    int_vec_free(bytes)
+    return rc
+}

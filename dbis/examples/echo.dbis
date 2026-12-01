@@ -1,0 +1,6 @@
+# echo.diva - Echo one input byte
+# Reads a byte and writes it back
+
+IN R0
+OUT R0
+HALT
