@@ -1,20 +1,43 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Reference tool: the real DBIS v0.3 VM trap codes.
+//
+// Values match vm/machine.diva: om_error is set to one of these codes and
+// om_step() returns its negation. Codes 0-89 are not used as VM traps.
+
+import "std/io.diva"
+import "std/conv.diva"
+
+const ERR_DIV_ZERO = 90
+const ERR_STACK_UNDERFLOW = 91
+const ERR_STACK_OVERFLOW = 92
+const ERR_MEMORY_BOUNDS = 93
+const ERR_BAD_OPCODE = 94
+const ERR_BAD_AGENT = 95
+const ERR_EMPTY = 96
+const ERR_TIMEOUT = 97
+
+func show_row(code: int, where: str, meaning: str): int {
+    stdout("  ")
+    stdout(int_to_str(code))
+    stdout("  ")
+    stdout(where)
+    stdout("  ")
+    stdout(meaning)
+    stdout("\n")
+    return 0
+}
 
 func main(): int {
-    print_str("=== Error Codes ===\n\n")
-    print_str("  0x00: Success\n")
-    print_str("  0x01: Invalid opcode\n")
-    print_str("  0x02: Invalid register\n")
-    print_str("  0x03: Invalid address\n")
-    print_str("  0x04: Division by zero\n")
-    print_str("  0x05: Stack overflow\n")
-    print_str("  0x06: Stack underflow\n")
-    print_str("  0x07: Invalid jump\n")
-    print_str("  0x08: Call stack overflow\n")
-    print_str("  0x09: Return without call\n")
-    print_str("  0x0A: Invalid input\n")
-    print_str("  0x0B: Out of memory\n\n")
-    print_str("=== Complete ===\n")
+    stdout("=== DBIS v0.3 VM traps ===\n")
+    stdout("code  raised by            meaning\n")
+    show_row(ERR_DIV_ZERO, "DIV, MOD             ", "division or modulo by zero")
+    show_row(ERR_STACK_UNDERFLOW, "POP, RET             ", "stack is empty (SP == 255)")
+    show_row(ERR_STACK_OVERFLOW, "PUSH, PUSHI, CALL    ", "stack is full (SP == 0)")
+    show_row(ERR_MEMORY_BOUNDS, "MALLOC, COPY, OUTS   ", "address/length past 255, SYS 2, mailbox full, jump past program")
+    show_row(ERR_BAD_OPCODE, "om_step              ", "undefined opcode, truncated instruction or unknown SYS id")
+    show_row(ERR_BAD_AGENT, "JOIN, SEND, SPAWN    ", "agent id outside 1-7; SPAWN with no free slot")
+    show_row(ERR_EMPTY, "IN, RECV             ", "input exhausted or mailbox empty")
+    show_row(ERR_TIMEOUT, "om_run               ", "step limit reached before halt or end of program")
+    stdout("\nAll traps are reported as negative values by om_step()/om_run().\n")
+    stdout("=== End of error codes ===\n")
     return 0
 }

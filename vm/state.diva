@@ -1,10 +1,16 @@
-// CPU state dump from executed bytecode: flags come from real CMP/TEST ops,
-// SP from real stack operations, PC from the decoded program end.
+// CPU state reference gate: flags come from real CMP/TEST instructions, SP
+// from real stack operations, and PC from the decoded program end.
 
 import "std/io.diva"
+import "std/conv.diva"
 import "std/testing.diva"
 import "machine.diva"
 import "progs.diva"
+
+func flag_bit(flags: int, mask: int): int {
+    var q = flags / mask
+    return q - (q / 2) * 2
+}
 
 func main(): int {
     test_begin("CPU state")
@@ -19,12 +25,27 @@ func main(): int {
     assert_eq_int(om_pc_get(), int_vec_len(p), "PC")
     assert_eq_int(om_current_agent_get(), 0, "agent")
 
+    stdout("DBIS CPU state (textual VM model, not hardware)\n")
     stdout("flags ")
-    print_int(om_flags_get())
-    stdout(" sp ")
-    print_int(om_sp_get())
-    stdout(" pc ")
-    print_int(om_pc_get())
+    stdout(int_to_str(om_flags_get()))
+    stdout("  Z=")
+    stdout(int_to_str(flag_bit(om_flags_get(), 1)))
+    stdout(" C=")
+    stdout(int_to_str(flag_bit(om_flags_get(), 2)))
+    stdout(" N=")
+    stdout(int_to_str(flag_bit(om_flags_get(), 4)))
+    stdout(" P=")
+    stdout(int_to_str(flag_bit(om_flags_get(), 8)))
+    stdout("\nsp ")
+    stdout(int_to_str(om_sp_get()))
+    stdout("  pc ")
+    stdout(int_to_str(om_pc_get()))
+    stdout("  agent ")
+    stdout(int_to_str(om_current_agent_get()))
+    stdout("  halted ")
+    stdout(int_to_str(om_halted_get()))
+    stdout("  error ")
+    stdout(int_to_str(om_error_get()))
     stdout("\n")
     test_ok()
 

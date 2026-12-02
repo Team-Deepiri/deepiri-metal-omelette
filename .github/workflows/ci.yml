@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: VM, tools and CLI gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out deepiri-metal-omelette
+        uses: actions/checkout@v4
+
+      # DIVA_REPO_TOKEN is required only when Team-Deepiri/diva is private.
+      # With a public diva repository the workflow falls back to github.token.
+      - name: Check out the latest Diva
+        uses: actions/checkout@v4
+        with:
+          repository: Team-Deepiri/diva
+          path: diva
+          token: ${{ secrets.DIVA_REPO_TOKEN || github.token }}
+
+      - name: Build the Diva driver
+        working-directory: diva
+        env:
+          DI_STDLIB_DIR: ${{ github.workspace }}/diva/stdlib
+          DIVA_NO_EXTERNAL: "1"
+          DI_RUNTIME_O: ${{ github.workspace }}/diva/bootstrap/runtime-linux-amd64.o
+        run: |
+          chmod +x bootstrap/diva-linux-amd64
+          ./bootstrap/diva-linux-amd64 build "$PWD/compiler" "$RUNNER_TEMP/diva-driver"
+          test -x "$RUNNER_TEMP/diva-driver"
+
+      - name: Run VM gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/vm.sh
+
+      - name: Run tools gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/tools.sh
+
+      - name: Run CLI gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/cli.sh

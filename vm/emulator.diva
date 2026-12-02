@@ -1,7 +1,9 @@
-// Emulator summary built from real RAM, registers and VM output after running
-// the memory and syscall programs.
+// Emulator reference gate: this is a textual model of DBIS state, not a
+// hardware device. RAM values and output are read from the real VM after
+// running encoded memory/output instructions.
 
 import "std/io.diva"
+import "std/conv.diva"
 import "std/testing.diva"
 import "machine.diva"
 import "progs.diva"
@@ -16,12 +18,19 @@ func main(): int {
     assert_eq_int(om_ram_at(221), 66, "RAM[221]")
     assert_eq_int(om_output_len(), 4, "OUTS bytes")
 
+    stdout("DBIS emulator: software interpreter over a 256-byte RAM model\n")
     stdout("ram200 ")
-    print_int(om_ram_at(200))
-    stdout(" ram201 ")
-    print_int(om_ram_at(201))
-    stdout(" out ")
-    print_int(om_output_len())
+    stdout(int_to_str(om_ram_at(200)))
+    stdout("  ram201 ")
+    stdout(int_to_str(om_ram_at(201)))
+    stdout("  ram220 ")
+    stdout(int_to_str(om_ram_at(220)))
+    stdout("  ram221 ")
+    stdout(int_to_str(om_ram_at(221)))
+    stdout("  out ")
+    stdout(int_to_str(om_output_len()))
+    stdout("  halted ")
+    stdout(int_to_str(om_halted_get()))
     stdout("\n")
     test_ok()
 

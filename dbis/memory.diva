@@ -1,12 +1,51 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Reference tool: DBIS v0.3 memory map, using the VM's own constants.
+//
+// The encoded program is a separate byte vector indexed by PC. RAM is the
+// 256-byte array used by LOAD/STORE/COPY/OUTS, the stack and the bump heap.
+
+import "std/io.diva"
+import "std/conv.diva"
+import "std/str.diva"
+import "../vm/machine.diva"
+
+func row(label: str, value: str, note: str): int {
+    stdout("  ")
+    stdout(label)
+    var n = str_len(label)
+    var pad = 14 - n
+    while pad > 0 {
+        stdout(" ")
+        pad = pad - 1
+    }
+    stdout(value)
+    var vn = str_len(value)
+    var pad2 = 22 - vn
+    while pad2 > 0 {
+        stdout(" ")
+        pad2 = pad2 - 1
+    }
+    stdout(note)
+    stdout("\n")
+    return 0
+}
 
 func main(): int {
-    print_str("=== Memory Map ===\n\n")
-    print_str("0x00-0x0F: Code (16 bytes)\n")
-    print_str("0x10-0x1F: Variables (16 bytes)\n")
-    print_str("0x20-0x2F: Stack (16 bytes)\n")
-    print_str("0x30-0xFF: Heap (208 bytes)\n")
-    print_str("\n=== Complete ===\n")
+    stdout("=== DBIS v0.3 memory map ===\n")
+    row("program", "separate vector", "bytes indexed by PC; jump/addressing uses one byte (0-255)")
+    row("RAM", "256 bytes", "addresses 0-255, values 0-255")
+    row("stack", "SP starts 255", "push stores at --SP; empty when SP == 255; full when SP == 0")
+    row("heap", str_concat(int_to_str(OM_HEAP_START), "..255"), "monotonic bump allocator; MALLOC advances top; FREE is a no-op")
+    row("input", str_concat(int_to_str(OM_INPUT_CAP), " bytes"), "simulated input buffer consumed by IN")
+    row("output", str_concat(int_to_str(OM_OUTPUT_CAP), " bytes"), "buffer appended by OUT/OUTS/SYS and printed at the end")
+    row("mailboxes", str_concat(int_to_str(OM_AGENTS), " x 8 bytes"), "per-agent message queues; slot 0 is main and is not a SEND target")
+    row("agents", str_concat(int_to_str(OM_AGENTS), " slots"), "separate PC, flags, runnable flag and 16-register file per slot")
+    row("step limit", int_to_str(OM_DEFAULT_LIMIT), "fallback om_run limit when the caller passes 0")
+    stdout("\n")
+    stdout("The stack and heap share the same 256-byte RAM array in this\n")
+    stdout("implementation; there is no separate collision guard beyond the\n")
+    stdout("0-255 bounds checks. Keep stack depth and heap use in disjoint ranges.\n")
+    stdout("LOAD past 255 reads 0; STORE past 255 is ignored. COPY, OUTS and\n")
+    stdout("MALLOC trap 93 when their address plus length exceeds 256.\n")
+    stdout("=== End of memory map ===\n")
     return 0
 }

@@ -1,26 +1,67 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Reference tool: print the real DBIS v0.3 opcode table from dbis/isa.diva.
+//
+// Every row comes from isa_valid_opcode()/isa_opcode_name(); there is no
+// hard-coded mnemonic table here.
+
+import "std/io.diva"
+import "std/conv.diva"
+import "std/str.diva"
+import "isa.diva"
+
+func op_hex_digit(v: int): str {
+    if v < 10 { return int_to_str(v) }
+    if v == 10 { return "a" }
+    if v == 11 { return "b" }
+    if v == 12 { return "c" }
+    if v == 13 { return "d" }
+    if v == 14 { return "e" }
+    if v == 15 { return "f" }
+    return "?"
+}
+
+func op_hex2(v: int): str {
+    var x = v
+    while x < 0 { x = x + 256 }
+    x = x - (x / 256) * 256
+    var hi = x / 16
+    var lo = x - hi * 16
+    return str_concat(op_hex_digit(hi), op_hex_digit(lo))
+}
 
 func main(): int {
-    print_str("=== Opcodes ===\n\n")
-    print_str("0x00 NOP\n")
-    print_str("0x01 HALT\n")
-    print_str("0x02 \n")
-    print_str("0x03 MOVI\n")
-    print_str("0x10 ADD\n")
-    print_str("0x11 SUB\n")
-    print_str("0x12 MUL\n")
-    print_str("0x13 DIV\n")
-    print_str("0x20 CMP\n")
-    print_str("0x30 JMP\n")
-    print_str("0x31 JZ\n")
-    print_str("0x32 JNZ\n")
-    print_str("0x37 CALL\n")
-    print_str("0x38 RET\n")
-    print_str("0x40 PUSH\n")
-    print_str("0x41 POP\n")
-    print_str("0x50 IN\n")
-    print_str("0x51 OUT\n\n")
-    print_str("=== Complete ===\n")
+    stdout("=== DBIS v0.3 opcodes (48) ===\n")
+    stdout("hex   dec  mnemonic  operands  encoding-bytes\n")
+
+    var op = 0
+    var count = 0
+    while op < 256 {
+        if isa_valid_opcode(op) == 1 {
+            stdout(str_concat("0x", str_concat(op_hex2(op), "  ")))
+            stdout(int_to_str(op))
+            var pad = 4 - str_len(int_to_str(op))
+            if pad < 0 { pad = 0 }
+            while pad > 0 {
+                stdout(" ")
+                pad = pad - 1
+            }
+            stdout("  ")
+            stdout(isa_opcode_name(op))
+            var name_len = str_len(isa_opcode_name(op))
+            var spaces = 10 - name_len
+            if spaces < 1 { spaces = 1 }
+            while spaces > 0 {
+                stdout(" ")
+                spaces = spaces - 1
+            }
+            stdout(int_to_str(isa_operand_bytes(op)))
+            stdout("         ")
+            stdout(int_to_str(isa_encoding_bytes(op)))
+            stdout("\n")
+            count = count + 1
+        }
+        op = op + 1
+    }
+
+    stdout(str_concat(str_concat("total: ", int_to_str(count)), " opcodes\n"))
     return 0
 }
