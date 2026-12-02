@@ -1,122 +1,75 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Reference tool: the helper modules that actually ship with this project.
+//
+// This lists the Diva standard-library modules and the project libraries the
+// VM, assembler, disassembler, CLI and tests import. It does not describe a
+// fictional DBIS runtime; DBIS programs execute machine instructions directly.
 
-func show_header(): int {
-    print_str("=== DBIS Standard Library ===\n")
-    print_str("Built-in functions for DBIS programs\n\n")
+import "std/io.diva"
+
+func section(name: str): int {
+    stdout("\n## ")
+    stdout(name)
+    stdout("\n")
     return 0
 }
 
-func lib_print(): int {
-    print_str("## print\n")
-    print_str("  print() - Print value to output\n")
-    print_str("  Usage: MOVI R0, 65; CALL print\n\n")
-    return 0
-}
-
-func lib_read(): int {
-    print_str("## read\n")
-    print_str("  read() - Read input\n")
-    print_str("  Usage: CALL read; OUT R0\n\n")
-    return 0
-}
-
-func lib_strcmp(): int {
-    print_str("## strcmp\n")
-    print_str("  strcmp(a, b) - Compare strings\n")
-    print_str("  Returns: 0 if equal, else non-zero\n\n")
-    return 0
-}
-
-func lib_strcpy(): int {
-    print_str("## strcpy\n")
-    print_str("  strcpy(dest, src) - Copy string\n\n")
-    return 0
-}
-
-func lib_strcat(): int {
-    print_str("## strcat\n")
-    print_str("  strcat(dest, src) - Concatenate\n\n")
-    return 0
-}
-
-func lib_strlen(): int {
-    print_str("## strlen\n")
-    print_str("  strlen(s) - Get string length\n\n")
-    return 0
-}
-
-func lib_atoi(): int {
-    print_str("## atoi\n")
-    print_str("  atoi(s) - ASCII to integer\n\n")
-    return 0
-}
-
-func lib_itoa(): int {
-    print_str("## itoa\n")
-    print_str("  itoa(n) - Integer to ASCII\n\n")
-    return 0
-}
-
-func lib_memset(): int {
-    print_str("## memset\n")
-    print_str("  memset(addr, val, n) - Set memory\n\n")
-    return 0
-}
-
-func lib_memcpy(): int {
-    print_str("## memcpy\n")
-    print_str("  memcpy(dest, src, n) - Copy memory\n\n")
-    return 0
-}
-
-func lib_memcmp(): int {
-    print_str("## memcmp\n")
-    print_str("  memcmp(a, b, n) - Compare memory\n\n")
-    return 0
-}
-
-func lib_rand(): int {
-    print_str("## rand\n")
-    print_str("  rand() - Random number\n\n")
-    return 0
-}
-
-func lib_srand(): int {
-    print_str("## srand\n")
-    print_str("  srand(seed) - Seed random\n\n")
-    return 0
-}
-
-func lib_qsort(): int {
-    print_str("## qsort\n")
-    print_str("  qsort(arr, n, size, cmp) - Quick sort\n\n")
-    return 0
-}
-
-func lib_bsearch(): int {
-    print_str("## bsearch\n")
-    print_str("  bsearch(key, arr, n, size, cmp) - Binary search\n\n")
+func item(text: str): int {
+    stdout("  ")
+    stdout(text)
+    stdout("\n")
     return 0
 }
 
 func main(): int {
-    show_header()
-    lib_print()
-    lib_read()
-    lib_strcmp()
-    lib_strcpy()
-    lib_strcat()
-    lib_strlen()
-    lib_atoi()
-    lib_itoa()
-    lib_memset()
-    lib_memcpy()
-    lib_memcmp()
-    lib_rand()
-    lib_srand()
-    lib_qsort()
-    lib_bsearch()
-    print_str("=== End of Library ===\n")
+    stdout("=== Modules used by deepiri-metal-omelette ===\n")
+
+    section("std/io")
+    item("stdout  stderr  print_bool  panic")
+
+    section("std/host")
+    item("host_argc  host_argv  host_getenv  host_system")
+    item("file_size  read_file  mkdir  write_text_file  unlink  chmod_executable")
+    item("str_len  str_byte  str_slice  str_eq  int_to_str  write_elf_chunk")
+
+    section("std/vec")
+    item("int_vec_new  int_vec_push  int_vec_len  int_vec_get  int_vec_free")
+    item("str_builder_new  str_builder_append  str_builder_len")
+    item("str_builder_to_str  str_builder_free")
+
+    section("std/str")
+    item("str_starts_with  str_ends_with  str_contains  str_index_of  str_repeat")
+    item("str_concat  str_trim_left  str_trim_right  str_trim")
+    item("str_to_upper_byte  str_to_lower_byte  str_is_digit  str_is_alpha  str_is_alnum")
+
+    section("std/conv")
+    item("str_to_int  char_to_str  char_to_str_ascii_table_path")
+    item("bool_to_str  int_to_hex")
+
+    section("std/testing")
+    item("test_begin  test_ok  test_fail  test_summary")
+    item("assert_true  assert_false  assert_eq_int  assert_ne_int  assert_eq_str")
+    item("assert_ne_str  assert_gt  assert_lt  assert_ge  assert_le")
+    item("assert_in_range  assert_str_contains  assert_vec_len")
+
+    section("std/mem (used by the VM)")
+    item("mem_alloc  mem_free  mem_get  mem_set")
+    item("int_buf_new  int_buf_len  int_buf_get  int_buf_push  int_buf_free")
+
+    section("dbis/asm_lib.diva")
+    item("asm_assemble  asm_assemble_file  asm_write_bytes  asm_error")
+    item("two-pass labels, pseudo-immediates, raw .bin output")
+
+    section("dbis/disasm_lib.diva")
+    item("disasm_decode  disasm_file  disasm_error")
+    item("decodes canonical DBIS bytes into a mnemonic listing")
+
+    section("vm/machine.diva")
+    item("om_reset  om_load  om_set_input  om_step  om_run  om_run_program")
+    item("om_reg  om_set_reg  om_ram_at  om_set_ram  om_flags_get  om_pc_get")
+    item("om_sp_get  om_halted_get  om_error_get  om_output_len  om_output_at")
+    item("om_output_print  om_agent_reg  om_agent_runnable_get  om_mailbox_len_get")
+    item("om_mailbox_at  om_current_agent_get  om_steps_get")
+
+    stdout("\n=== End of module reference ===\n")
     return 0
 }

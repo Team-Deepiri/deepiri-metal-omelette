@@ -1,7 +1,9 @@
-// Real boot path: reset state is asserted, encoded bytecode is loaded into the
-// VM, then execution and output are checked from the machine itself.
+// Boot reference gate: reset state is asserted, encoded bytecode is loaded
+// into the VM's separate program vector, then execution and output are read
+// back from the machine itself.
 
 import "std/io.diva"
+import "std/conv.diva"
 import "std/testing.diva"
 import "machine.diva"
 import "progs.diva"
@@ -22,8 +24,12 @@ func main(): int {
     assert_eq_int(om_output_len(), 4, "output bytes")
     assert_eq_int(om_output_at(0), 80, "P")
     assert_eq_int(om_output_at(3), 103, "g")
-    stdout("boot bytes: ")
-    print_int(21)
+
+    stdout("DBIS boot: reset pc=0 sp=255 flags=0 agents[0]=runnable\n")
+    stdout("loaded bytes: ")
+    stdout(int_to_str(21))
+    stdout("  output: ")
+    om_output_print()
     stdout("\n")
     test_ok()
 

@@ -1,233 +1,158 @@
-# deepiri-metal-omelette Implementation Plan
+# Implementation status: deepiri-metal-omelette
 
-## Overview
+This document records what landed for DBIS v0.3. It is a completion report,
+not an aspirational plan. Earlier drafts described a shell-based VM and `.diva`
+source examples; neither exists in the merged tree. All executable logic is
+pure Diva, and examples are DBIS assembly (`.dbis`).
 
-Build complete DBIS VM and toolchain entirely in Diva - register-based, variable-length encoding, full opcode set v0.3.
+## Phases delivered
 
----
+| Phase | Deliverable | Files | Status |
+|-------|-------------|-------|--------|
+| 1 | Canonical ISA | `dbis/isa.diva` | Delivered |
+| 2 | VM core | `vm/machine.diva` | Delivered |
+| 3 | VM tests and program encoders | `vm/progs.diva`, `vm/omelette.diva`, `vm/tests.diva`, `vm/test_suite.diva`, `vm/benchmarks.diva` | Delivered |
+| 4 | Assembler | `dbis/asm_lib.diva`, `tools/assembler.diva` | Delivered |
+| 5 | Disassembler | `dbis/disasm_lib.diva`, `tools/disassembler.diva` | Delivered |
+| 6 | CLI, debugger, REPL | `cli/omelette.diva`, `cli/session.diva`, `cli/omelette_lib.diva`, `tools/debugger.diva`, `tools/debugger_lib.diva`, `tools/repl.diva`, `tools/repl_lib.diva` | Delivered |
+| 7 | Examples and fixtures | `dbis/examples/*.dbis`, `bin/*.bin` | Delivered |
+| 8 | Gates | `tests/vm.sh`, `tests/tools.sh`, `tests/cli.sh` | Delivered |
+| 9 | Reference tools and docs | `dbis/{opcodes,spec,errors,memory,ascii,lib}.diva`, `vm/{registers,state,boot,emulator}.diva`, `README.md`, `README.diva`, `dbis/spec.md`, `docs/architecture.md` | Delivered |
+| 10 | CI | `.github/workflows/ci.yml` | Delivered |
 
-## Current State
+## Canonical encoding
 
-- `deepiri-metal-omelette/` exists with shell-based VM
-- `diva/` compiler fully functional
-- Need: complete DBIS spec + full Diva VM
+All bytes are 0..255; registers are 4-bit fields packed as `(rd << 4) | rs`.
 
----
+| Form | Layout | Opcodes |
+|------|--------|---------|
+| none | `op` | NOP, HALT, RET, PUSHF, YIELD |
+| register | `op, r` | NOT, NEG, PUSH, POP, FREE, IN, OUT, RECV |
+| packed pair | `op, (rd<<4)\|rs` | MOV, LOAD, STORE, ADD..XOR, CMP, TEST, SPAWN, SEND |
+| reg + immediate | `op, r, imm` | MOVI, LOADI, STOREI, CMPI, PUSHI, MALLOC, JOIN |
+| address | `op, addr` | JMP, JZ, JNZ, JG, JL, JGE, JLE, CALL |
+| pair + length | `op, (rd<<4)\|rs, len` | OUTS, COPY |
+| syscall | `op, id` | SYS |
 
-## Architecture
+`isa_operand_bytes()` is the logical operand count; `isa_encoding_bytes()` is
+the number of operand bytes the VM skips after the opcode.
 
-### Register-Based VM Design
+## Opcodes (48)
 
-```
-Registers: R0-R15 (16 general purpose)
-PC        - Program counter
-SP        - Stack pointer  
-Flags     - Condition flags (Z, C, N, P)
-RAM       - 256 bytes (expandable)
-```
+Every opcode below is implemented in `vm/machine.diva` and validated by
+`tests/vm.sh` (`VMCORE OK 48/48 OPCODES`) and `tests/tools.sh` (assembler and
+disassembler coverage).
 
-### Variable-Length Encoding
+| hex | dec | Mnemonic | Status |
+|-----|-----|----------|--------|
+| 0x00 | 0 | NOP | Delivered |
+| 0x01 | 1 | HALT | Delivered |
+| 0x02 | 2 | MOV | Delivered |
+| 0x03 | 3 | MOVI | Delivered |
+| 0x04 | 4 | LOAD | Delivered |
+| 0x05 | 5 | STORE | Delivered |
+| 0x06 | 6 | LOADI | Delivered |
+| 0x07 | 7 | STOREI | Delivered |
+| 0x10 | 16 | ADD | Delivered |
+| 0x11 | 17 | SUB | Delivered |
+| 0x12 | 18 | MUL | Delivered |
+| 0x13 | 19 | DIV | Delivered |
+| 0x14 | 20 | MOD | Delivered |
+| 0x15 | 21 | SHL | Delivered |
+| 0x16 | 22 | SHR | Delivered |
+| 0x17 | 23 | AND | Delivered |
+| 0x18 | 24 | OR | Delivered |
+| 0x19 | 25 | XOR | Delivered |
+| 0x1A | 26 | NOT | Delivered |
+| 0x1B | 27 | NEG | Delivered |
+| 0x20 | 32 | CMP | Delivered |
+| 0x21 | 33 | TEST | Delivered |
+| 0x22 | 34 | CMPI | Delivered |
+| 0x30 | 48 | JMP | Delivered |
+| 0x31 | 49 | JZ | Delivered |
+| 0x32 | 50 | JNZ | Delivered |
+| 0x33 | 51 | JG | Delivered |
+| 0x34 | 52 | JL | Delivered |
+| 0x35 | 53 | JGE | Delivered |
+| 0x36 | 54 | JLE | Delivered |
+| 0x37 | 55 | CALL | Delivered |
+| 0x38 | 56 | RET | Delivered |
+| 0x40 | 64 | PUSH | Delivered |
+| 0x41 | 65 | POP | Delivered |
+| 0x42 | 66 | PUSHI | Delivered |
+| 0x43 | 67 | PUSHF | Delivered |
+| 0x50 | 80 | IN | Delivered (simulated input buffer) |
+| 0x51 | 81 | OUT | Delivered |
+| 0x52 | 82 | OUTS | Delivered |
+| 0x53 | 83 | SYS | Delivered (ids 0-3) |
+| 0x60 | 96 | MALLOC | Delivered (bump allocator) |
+| 0x61 | 97 | FREE | Delivered (no-op) |
+| 0x62 | 98 | COPY | Delivered |
+| 0x70 | 112 | SPAWN | Delivered (cooperative) |
+| 0x71 | 113 | YIELD | Delivered (cooperative) |
+| 0x72 | 114 | JOIN | Delivered (cooperative) |
+| 0x73 | 115 | SEND | Delivered (cooperative mailbox) |
+| 0x74 | 116 | RECV | Delivered (cooperative mailbox) |
 
-- Opcode: 1 byte
-- Operands: variable (register bits + immediate values)
-- Register encoding: 4 bits per register (two registers = 1 byte)
+## State and traps
 
----
+- Registers: R0-R15, 8-bit.
+- Flags: Z=1, C=2, N=4, P=8; CMP/CMPI/TEST update them.
+- RAM: 256 bytes; program is a separate vector indexed by PC.
+- Stack: SP starts at 255, grows down; empty at 255, full at 0.
+- Heap: bump from 224 upward; FREE is a no-op.
+- Agents: 8 slots, slot 0 main, cooperative round-robin.
+- Traps: 90 divide by zero, 91 stack underflow, 92 stack overflow, 93 memory
+  bounds, 94 bad opcode, 95 bad agent id, 96 empty input/mailbox, 97 timeout.
 
-## DBIS v0.3 Opcode Table (Full Featured)
+## File map
 
-### Core Ops (0x00-0x0F)
+| Area | Files |
+|------|-------|
+| ISA | `dbis/isa.diva` |
+| VM | `vm/machine.diva`, `vm/progs.diva` |
+| VM gates | `vm/omelette.diva`, `vm/tests.diva`, `vm/test_suite.diva`, `vm/benchmarks.diva` |
+| VM views | `vm/boot.diva`, `vm/registers.diva`, `vm/state.diva`, `vm/emulator.diva` |
+| Assembler | `dbis/asm_lib.diva`, `tools/assembler.diva` |
+| Disassembler | `dbis/disasm_lib.diva`, `tools/disassembler.diva` |
+| CLI | `cli/omelette.diva`, `cli/session.diva`, `cli/omelette_lib.diva` |
+| Debugger | `tools/debugger.diva`, `tools/debugger_lib.diva` |
+| REPL | `tools/repl.diva`, `tools/repl_lib.diva` |
+| Reference | `dbis/opcodes.diva`, `dbis/spec.diva`, `dbis/errors.diva`, `dbis/memory.diva`, `dbis/ascii.diva`, `dbis/lib.diva` |
+| Examples | `dbis/examples/*.dbis` |
+| Fixtures | `bin/*.bin` |
+| Gates | `tests/vm.sh`, `tests/tools.sh`, `tests/cli.sh` |
+| CI | `.github/workflows/ci.yml` |
 
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x00 | NOP | - | No operation |
-| 0x01 | HALT | - | Stop execution |
-| 0x02 | MOV | Rdest, Rsrc | Move register |
-| 0x03 | MOVI | Rdest, imm | Move immediate |
-| 0x04 | LOAD | Rdest, [Rsrc] | Load from memory |
-| 0x05 | STORE | [Rdest], Rsrc | Store to memory |
-| 0x06 | LOADI | Rdest, [imm] | Load from address |
-| 0x07 | STOREI | [Rdest], imm | Store to address |
+## Test gates
 
-### Arithmetic (0x10-0x1F)
+Run with the latest Diva driver:
 
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x10 | ADD | Rd, Rs | Rd = Rd + Rs |
-| 0x11 | SUB | Rd, Rs | Rd = Rd - Rs |
-| 0x12 | MUL | Rd, Rs | Rd = Rd * Rs |
-| 0x13 | DIV | Rd, Rs | Rd = Rd / Rs |
-| 0x14 | MOD | Rd, Rs | Rd = Rd % Rs |
-| 0x15 | SHL | Rd, Rs | Rd = Rd << Rs |
-| 0x16 | SHR | Rd, Rs | Rd = Rd >> Rs |
-| 0x17 | AND | Rd, Rs | Rd = Rd & Rs |
-| 0x18 | OR | Rd, Rs | Rd = Rd | Rs |
-| 0x19 | XOR | Rd, Rs | Rd = Rd ^ Rs |
-| 0x1A | NOT | Rd | Rd = ~Rd |
-| 0x1B | NEG | Rd | Rd = -Rd |
-
-### Compare (0x20-0x2F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x20 | CMP | Rd, Rs | Set flags from Rd - Rs |
-| 0x21 | TEST | Rd, Rs | Set flags from Rd & Rs |
-| 0x22 | CMPI | Rd, imm | CMP with immediate |
-
-### Control Flow (0x30-0x3F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x30 | JMP | addr | Jump to address |
-| 0x31 | JZ | addr | Jump if zero |
-| 0x32 | JNZ | addr | Jump if not zero |
-| 0x33 | JG | addr | Jump if greater |
-| 0x34 | JL | addr | Jump if less |
-| 0x35 | JGE | addr | Jump if greater or equal |
-| 0x36 | JLE | addr | Jump if less or equal |
-| 0x37 | CALL | addr | Call subroutine |
-| 0x38 | RET | - | Return from subroutine |
-
-### Stack (0x40-0x4F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x40 | PUSH | Rs | Push register to stack |
-| 0x41 | POP | Rd | Pop from stack to register |
-| 0x42 | PUSHI | imm | Push immediate |
-| 0x43 | PUSHF | - | Push flags |
-
-### I/O (0x50-0x5F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x50 | IN | Rd | Read input byte |
-| 0x51 | OUT | Rs | Output byte |
-| 0x52 | OUTS | Rs, len | Output string |
-| 0x53 | SYS | id | System call |
-
-### Memory (0x60-0x6F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x60 | MALLOC | Rd, size | Allocate memory |
-| 0x61 | FREE | Rs | Free memory |
-| 0x62 | COPY | Rd, Rs, n | Copy n bytes |
-
-### Agent/Async (0x70-0x7F)
-
-| Opcode | Name | Args | Description |
-|--------|------|------|-------------|
-| 0x70 | SPAWN | Rd, addr | Spawn new agent |
-| 0x71 | YIELD | - | Yield execution |
-| 0x72 | JOIN | Rd, id | Wait for agent |
-| 0x73 | SEND | id, Rs | Send message |
-| 0x74 | RECV | Rd | Receive message |
-
----
-
-## Implementation Plan
-
-### Phase 1: DBIS Specification (dbis/spec.md)
-
-Update spec.md with:
-- Register architecture
-- Variable-length encoding rules
-- Complete opcode table v0.3
-- Binary format specification
-
-### Phase 2: VM Core (vm/omelette.diva)
-
-Create `vm/omelette.diva`:
-```
-class VM {
-    var registers :: int[]     // 16 registers
-    var ram :: int[]           // 256 bytes
-    var pc :: int              // program counter
-    var sp :: int              // stack pointer  
-    var flags :: int           // condition flags
-    
-    func run(program: int[]): void
-    func fetch(): int
-    func decode(opcode: int): void
-    func execute(op: int, args: int[]): void
-    func set_flags(result: int): void
-}
+```sh
+export DIVA_ROOT=/path/to/diva
+export DIVA_DRIVER=/tmp/diva-driver
+bash tests/vm.sh
+bash tests/tools.sh
+bash tests/cli.sh
 ```
 
-### Phase 3: Assembler (tools/assembler.diva)
+Expected final markers:
 
-Create assembler in Diva:
-```
-class Assembler {
-    func assemble(source: str): int[]
-    func parse_opcode(name: str): int
-    func parse_register(name: str): int
-    func parse_immediate(val: str): int
-}
-```
+- `VMCORE GATE OK`
+- `TOOLS GATE OK`
+- `CLI GATE OK`
 
-### Phase 4: Disassembler (tools/disassembler.diva)
+CI checks out `Team-Deepiri/diva` into `diva/`, builds the driver from its
+bootstrap seed, and runs the same three gates.
 
-Create disassembler in Diva:
-```
-class Disassembler {
-    func disassemble(program: int[]): str
-    func decode_opcode(op: int): str
-    func format_register(r: int): str
-}
-```
+## Deferred work
 
-### Phase 5: Example Programs
-
-Create Diva source examples in `dbis/examples/`:
-- ping.diva (assembles to ping.bin)
-- add.diva (add two numbers)
-- fib.diva (fibonacci)
-- echo.diva (I/O test)
-
----
-
-## File Structure After Implementation
-
-```
-deepiri-metal-omelette/
-├── dbis/
-│   ├── spec.md              # DBIS v0.3 spec (updated)
-│   └── examples/
-│       ├── ping.diva        # Source examples
-│       ├── add.diva
-│       ├── fib.diva
-│       └── echo.diva
-│
-├── vm/
-│   └── omelette.diva        # VM in Diva (NEW)
-│
-├── tools/
-│   ├── assembler.diva       # Assembler in Diva (NEW)
-│   ├── disassembler.diva   # Disassembler in Diva (NEW)
-│   ├── assembler.sh        # Keep for compatibility
-│   └── disassembler.sh
-│
-├── bin/
-│   └── *.bin                # Compiled programs
-│
-├── cli/
-│   └── omelette             # Shell wrapper
-│
-└── README.md
-```
-
----
-
-## Execution Flow
-
-```
-User writes: ping.diva
-       ↓
-assembler.diva compiles to: ping.bin (raw bytes)
-       ↓
-omelette.diva VM executes: ping.bin
-       ↓
-Output: "ping"
-```
+- Wider immediates and addresses (16/32-bit), and a program larger than 256
+  addressable bytes.
+- A real stdin/stdout input path instead of a preloaded simulated input buffer.
+- A real allocator: FREE, reuse, and stack/heap collision detection.
+- Preemptive or multicore agents; the current scheduler is cooperative and
+  single-process.
+- Hosted hardware execution; the VM is an interpreter.
+- Object format, linker, debug information and source-level debugger mapping.
+- Additional SYS calls beyond halt and the three output forms.

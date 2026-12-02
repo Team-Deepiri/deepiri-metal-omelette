@@ -1,7 +1,8 @@
-// Register dump taken from real VM state after executing encoded arithmetic,
-// not from a hard-coded register table.
+// Register file reference gate: values come from the real VM after executing
+// an encoded arithmetic program, not from a hard-coded register table.
 
 import "std/io.diva"
+import "std/conv.diva"
 import "std/testing.diva"
 import "machine.diva"
 import "progs.diva"
@@ -14,14 +15,17 @@ func main(): int {
     assert_eq_int(om_reg(12), 8, "AND result")
     assert_eq_int(om_reg(15), 252, "NOT result")
 
+    stdout("DBIS register file (16 general-purpose 8-bit registers)\n")
     var i = 0
     while i < 16 {
-        print_int(i)
-        stdout(" ")
-        print_int(om_reg(i))
+        stdout("R")
+        stdout(int_to_str(i))
+        if i < 10 { stdout("  ") } else { stdout(" ") }
+        stdout(int_to_str(om_reg(i)))
         stdout("\n")
         i = i + 1
     }
+    stdout("flags: Z=1 C=2 N=4 P=8\n")
     test_ok()
 
     var rc = test_summary()

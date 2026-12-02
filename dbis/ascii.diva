@@ -1,30 +1,73 @@
-extern func print_int(x: int): void
-extern func print_str(x: str): void
+// Reference tool: printable ASCII, codes 32-126, one row per character.
+
+import "std/io.diva"
+import "std/conv.diva"
+import "std/str.diva"
+
+func ascii_hex_digit(v: int): str {
+    if v < 10 { return int_to_str(v) }
+    if v == 10 { return "a" }
+    if v == 11 { return "b" }
+    if v == 12 { return "c" }
+    if v == 13 { return "d" }
+    if v == 14 { return "e" }
+    if v == 15 { return "f" }
+    return "?"
+}
+
+func ascii_hex2(v: int): str {
+    var hi = v / 16
+    var lo = v - hi * 16
+    return str_concat(ascii_hex_digit(hi), ascii_hex_digit(lo))
+}
+
+// Slice from a literal block for each printable run. This keeps the tool
+// independent of host file lookups while still printing every character.
+func ascii_char(c: int): str {
+    if (c >= 32) & (c <= 47) {
+        return str_slice(" !\"#$%&'()*+,-./", c - 32, 1)
+    }
+    if (c >= 48) & (c <= 57) {
+        return str_slice("0123456789", c - 48, 1)
+    }
+    if (c >= 58) & (c <= 64) {
+        return str_slice(":;<=>?@", c - 58, 1)
+    }
+    if (c >= 65) & (c <= 90) {
+        return str_slice("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c - 65, 1)
+    }
+    if (c >= 91) & (c <= 96) {
+        return str_slice("[\\]^_`", c - 91, 1)
+    }
+    if (c >= 97) & (c <= 122) {
+        return str_slice("abcdefghijklmnopqrstuvwxyz", c - 97, 1)
+    }
+    if (c >= 123) & (c <= 126) {
+        return str_slice("{|}~", c - 123, 1)
+    }
+    return "?"
+}
 
 func main(): int {
-    print_str("=== ASCII Table ===\n\n")
-    print_str("32  : space\n")
-    print_str("33  !: exclamation\n")
-    print_str("34  \": double quote\n")
-    print_str("35  #: hash\n")
-    print_str("36  $: dollar\n")
-    print_str("37  %: percent\n")
-    print_str("38  &: ampersand\n")
-    print_str("39  ': single quote\n")
-    print_str("40  (: left paren\n")
-    print_str("41  ): right paren\n")
-    print_str("42  *: asterisk\n")
-    print_str("43  +: plus\n")
-    print_str("44  ,: comma\n")
-    print_str("45  -: minus\n")
-    print_str("46  .: period\n")
-    print_str("47  /: slash\n")
-    print_str("48  0: digit zero\n")
-    print_str("57  9: digit nine\n")
-    print_str("65  A: uppercase A\n")
-    print_str("90  Z: uppercase Z\n")
-    print_str("97  a: lowercase a\n")
-    print_str("122 z: lowercase z\n")
-    print_str("\n=== Complete ===\n")
+    stdout("=== Printable ASCII (32-126) ===\n")
+    stdout("dec  hex   char\n")
+
+    var code = 32
+    while code <= 126 {
+        stdout(int_to_str(code))
+        var pad = 4 - str_len(int_to_str(code))
+        while pad > 0 {
+            stdout(" ")
+            pad = pad - 1
+        }
+        stdout(" 0x")
+        stdout(ascii_hex2(code))
+        stdout("  [")
+        stdout(ascii_char(code))
+        stdout("]\n")
+        code = code + 1
+    }
+
+    stdout("95 printable characters\n")
     return 0
 }
