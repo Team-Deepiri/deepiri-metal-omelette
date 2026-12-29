@@ -1,0 +1,6 @@
+# sys_echo.dbis - SYS 1 prints R0 as a single byte
+# Expected output: "A" (byte 65)
+
+    MOVI R0, 65
+    SYS 1
+    HALT

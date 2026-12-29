@@ -1,0 +1,6 @@
+# echo_in.dbis - read one input byte with IN and write it back with OUT
+# Expected output with input "Z": "Z" (byte 90)
+
+    IN R0
+    OUT R0
+    HALT

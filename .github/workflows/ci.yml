@@ -60,3 +60,9 @@ jobs:
           DIVA_ROOT: ${{ github.workspace }}/diva
           DIVA_DRIVER: ${{ runner.temp }}/diva-driver
         run: bash tests/cli.sh
+
+      - name: Run DBIS programs gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/programs.sh

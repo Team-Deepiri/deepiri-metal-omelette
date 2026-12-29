@@ -30,8 +30,9 @@ func components(): int {
     stdout("  Debugger        tools/debugger.diva    break/step/regs/mem/stack/watch/backtrace/state\n")
     stdout("  REPL            tools/repl.diva        .load/.step/.regs/.run/.quit\n")
     stdout("  Reference       dbis/{opcodes,spec,errors,memory,ascii,lib}.diva\n")
-    stdout("  Examples        dbis/examples/*.dbis   11 runnable sources\n")
-    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh\n\n")
+    stdout("  Program catalog dbis/programs.diva     verifies all 23 example programs\n")
+    stdout("  Examples        dbis/examples/*.dbis   23 runnable sources\n")
+    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh, tests/programs.sh\n\n")
     return 0
 }
 
@@ -62,7 +63,8 @@ func gates(): int {
     stdout("## Gates\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/vm.sh\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/tools.sh\n")
-    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/cli.sh\n\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/cli.sh\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/programs.sh\n\n")
     return 0
 }
 

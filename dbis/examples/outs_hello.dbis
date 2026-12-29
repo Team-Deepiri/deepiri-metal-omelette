@@ -1,0 +1,16 @@
+# outs_hello.dbis - store "Hello" in RAM with STOREI, then print with OUTS
+# Expected output: "Hello" (bytes 72,101,108,108,111)
+
+    MOVI R0, 100
+    STOREI R0, 72
+    MOVI R0, 101
+    STOREI R0, 101
+    MOVI R0, 102
+    STOREI R0, 108
+    MOVI R0, 103
+    STOREI R0, 108
+    MOVI R0, 104
+    STOREI R0, 111
+    MOVI R0, 100
+    OUTS R0, R0, 5
+    HALT

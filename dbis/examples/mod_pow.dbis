@@ -1,0 +1,20 @@
+# mod_pow.dbis - MUL-based integer power 3^4 with MOD 100
+# Expected output: 81 ("Q")
+
+    MOVI R0, 3
+    MOVI R1, 4
+    MOVI R2, 1
+    MOVI R3, 100
+    MOVI R4, 1
+
+LOOP:
+    CMPI R1, 0
+    JZ DONE
+    MUL R2, R0
+    MOD R2, R3
+    SUB R1, R4
+    JMP LOOP
+
+DONE:
+    OUT R2
+    HALT
