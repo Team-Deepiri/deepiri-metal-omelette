@@ -1,0 +1,30 @@
+# reverse.dbis - LOAD/STORE reverse a short string in RAM, then OUTS
+# Expected output: "SIBD" (bytes 83,73,66,68)
+
+    MOVI R0, 100
+    STOREI R0, 68
+    MOVI R0, 101
+    STOREI R0, 66
+    MOVI R0, 102
+    STOREI R0, 73
+    MOVI R0, 103
+    STOREI R0, 83
+
+    MOVI R2, 100
+    MOVI R3, 203
+    MOVI R4, 4
+    MOVI R6, 1
+    MOVI R7, 1
+
+LOOP:
+    LOAD R5, R2
+    STORE R3, R5
+    ADD R2, R6
+    SUB R3, R6
+    SUB R4, R7
+    CMPI R4, 0
+    JNZ LOOP
+
+    MOVI R3, 200
+    OUTS R3, R3, 4
+    HALT

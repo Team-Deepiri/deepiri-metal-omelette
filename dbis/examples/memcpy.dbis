@@ -1,0 +1,14 @@
+# memcpy.dbis - MALLOC + STOREI + COPY + OUTS copy a payload to the heap
+# Expected output: "OK!" (bytes 79,75,33)
+
+    MOVI R2, 100
+    STOREI R2, 79
+    MOVI R2, 101
+    STOREI R2, 75
+    MOVI R2, 102
+    STOREI R2, 33
+    MALLOC R1, 8
+    MOVI R2, 100
+    COPY R1, R2, 3
+    OUTS R1, R1, 3
+    HALT

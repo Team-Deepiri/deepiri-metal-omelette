@@ -1,0 +1,19 @@
+# max.dbis - CMP/JG/JLE/flags selecting the max of 42 and 77
+# Expected output: 77 ("M")
+
+    MOVI R0, 42
+    MOVI R1, 77
+    CMP R0, R1
+    JG PICK_R0
+    JLE PICK_R1
+
+PICK_R0:
+    MOV R2, R0
+    JMP DONE
+
+PICK_R1:
+    MOV R2, R1
+
+DONE:
+    OUT R2
+    HALT

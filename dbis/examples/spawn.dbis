@@ -1,0 +1,17 @@
+# spawn.dbis - SPAWN/YIELD/JOIN/SEND/RECV agent exchange
+# Expected output: "AB" (bytes 65,66)
+
+    MOVI R0, WORKER
+    SPAWN R1, R0
+    MOVI R2, 65
+    SEND R1, R2
+    YIELD
+    JOIN R4, 1
+    OUT R4
+    HALT
+
+WORKER:
+    RECV R3
+    OUT R3
+    MOVI R0, 66
+    HALT

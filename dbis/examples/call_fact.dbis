@@ -1,0 +1,22 @@
+# call_fact.dbis - CALL/RET recursion computing 5! = 120
+# Expected output: byte 120
+
+    MOVI R0, 5
+    CALL FACT
+    OUT R0
+    HALT
+
+FACT:
+    CMPI R0, 1
+    JG RECURSE
+    MOVI R0, 1
+    RET
+
+RECURSE:
+    PUSH R0
+    MOVI R1, 1
+    SUB R0, R1
+    CALL FACT
+    POP R1
+    MUL R0, R1
+    RET

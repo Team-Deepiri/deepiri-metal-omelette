@@ -1,0 +1,20 @@
+# stack.dbis - PUSHI/PUSHF/PUSH/POP with deterministic output
+# Expected output: "Hi1" (bytes 72,105,49)
+
+    PUSHI R0, 72
+    POP R1
+    OUT R1
+
+    MOVI R2, 105
+    PUSH R2
+    POP R3
+    OUT R3
+
+    MOVI R0, 1
+    CMP R0, R0
+    PUSHF
+    POP R4
+    MOVI R5, 48
+    ADD R4, R5
+    OUT R4
+    HALT

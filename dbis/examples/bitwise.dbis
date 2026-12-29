@@ -1,0 +1,36 @@
+# bitwise.dbis - AND/OR/XOR/SHL/SHR/NOT/NEG producing printable bytes
+# Expected output: "ACPPPUA" (bytes 65,67,80,80,80,85,65)
+
+    MOVI R0, 127
+    MOVI R1, 65
+    AND R0, R1
+    OUT R0
+
+    MOVI R0, 66
+    MOVI R1, 1
+    OR R0, R1
+    OUT R0
+
+    MOVI R0, 65
+    MOVI R1, 17
+    XOR R0, R1
+    OUT R0
+
+    MOVI R0, 10
+    MOVI R1, 3
+    SHL R0, R1
+    OUT R0
+
+    MOVI R0, 160
+    MOVI R1, 1
+    SHR R0, R1
+    OUT R0
+
+    MOVI R0, 170
+    NOT R0
+    OUT R0
+
+    MOVI R0, 191
+    NEG R0
+    OUT R0
+    HALT
