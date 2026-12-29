@@ -1,0 +1,18 @@
+# carry.dbis - JC/JNC branch on the CMP/CMPI carry flag
+# Expected output: "B" (byte 66)
+# CMPI 50, 100 sets C because 50 < 100, so JC is taken.
+
+    MOVI R0, 50
+    CMPI R0, 100
+    JNC NOCARRY
+    JC CARRY
+    MOVI R1, 65
+    JMP DONE
+NOCARRY:
+    MOVI R1, 67
+    JMP DONE
+CARRY:
+    MOVI R1, 66
+DONE:
+    OUT R1
+    HALT

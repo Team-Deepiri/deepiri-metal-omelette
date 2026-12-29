@@ -1,5 +1,5 @@
 // Bytecode builders for VM tests. Every program is encoded byte-for-byte with
-// the canonical DBIS v0.3 layout documented in dbis/isa.diva; no hard-coded output.
+// the canonical DBIS v0.4 layout documented in dbis/isa.diva; no hard-coded output.
 
 import "std/vec.diva"
 import "../dbis/isa.diva"
@@ -549,4 +549,40 @@ func pb_coverage_count(programs: int): int {
         op = op + 1
     }
     return covered
+}
+
+// JC/JNC after CMPI, plus SYS 4-7, so opcode coverage includes the v0.4 set.
+func pb_v04(): int {
+    var p = pb_new()
+    pb_two(p, OP_MOVI, 0, 50)
+    pb_two(p, OP_CMPI, 0, 100)
+    pb_addr(p, OP_JNC, 0)
+    var jnc_at = int_vec_len(p) - 1
+    pb_addr(p, OP_JC, 0)
+    var jc_at = int_vec_len(p) - 1
+    pb_two(p, OP_MOVI, 1, 65)
+    pb_addr(p, OP_JMP, 0)
+    var jmp_done = int_vec_len(p) - 1
+    var nocarry = int_vec_len(p)
+    pb_two(p, OP_MOVI, 1, 67)
+    pb_addr(p, OP_JMP, 0)
+    var jmp_done2 = int_vec_len(p) - 1
+    var carry = int_vec_len(p)
+    pb_two(p, OP_MOVI, 1, 66)
+    var done = int_vec_len(p)
+    pb_one(p, OP_OUT, 1)
+    pb_two(p, OP_MALLOC, 2, 5)
+    pb_sys(p, 6)
+    pb_sys(p, 3)
+    pb_sys(p, 7)
+    pb_sys(p, 3)
+    pb_sys(p, 4)
+    pb_sys(p, 5)
+    pb_one(p, OP_FREE, 2)
+    pb_emit(p, OP_HALT)
+    p = pb_set(p, jnc_at, nocarry)
+    p = pb_set(p, jc_at, carry)
+    p = pb_set(p, jmp_done, done)
+    p = pb_set(p, jmp_done2, done)
+    return p
 }

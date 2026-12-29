@@ -1,0 +1,14 @@
+# heap_reuse.dbis - FREE returns a block so the next MALLOC reuses it
+# Expected output: "A248" (bytes 65, 50, 52, 56)
+# After reuse, SYS 4 prints 24 free heap bytes and SYS 5 prints 8 live bytes.
+
+    MALLOC R0, 8
+    MOVI R1, 65
+    STORE R0, R1
+    FREE R0
+    MALLOC R2, 8
+    LOAD R3, R2
+    OUT R3
+    SYS 4
+    SYS 5
+    HALT

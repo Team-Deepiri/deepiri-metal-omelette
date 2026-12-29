@@ -12,7 +12,7 @@ import "std/conv.diva"
 import "omelette_lib.diva"
 
 func cli_help(): int {
-    stdout("deepiri-metal-omelette CLI (DBIS v0.3)\n\n")
+    stdout("deepiri-metal-omelette CLI (DBIS v0.4)\n\n")
     stdout("usage: omelette <command> [args]\n\n")
     stdout("commands:\n")
     stdout("  run <file>                assemble .dbis (or load .bin) and run\n")
@@ -20,7 +20,7 @@ func cli_help(): int {
     stdout("  disasm <file.bin>         disassemble bytecode\n")
     stdout("  debug <file> [--script <file>]  interactive debugger\n")
     stdout("  repl [--script <file>]    interactive REPL\n")
-    stdout("  opcodes                   list all 48 opcodes\n")
+    stdout("  opcodes                   list all 50 opcodes\n")
     stdout("  help, --help              show this help\n")
     return 0
 }

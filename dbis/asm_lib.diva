@@ -1,4 +1,4 @@
-// Real DBIS v0.3 two-pass assembler.
+// Real DBIS v0.4 two-pass assembler.
 //
 // API:
 //   asm_assemble(source: str): int   - int_vec of bytes, or 0 on error
@@ -307,7 +307,7 @@ func asm_mnemonic_form(op: int): int {
     if (op == OP_NOT) | (op == OP_NEG) | (op == OP_PUSH) | (op == OP_POP) | (op == OP_FREE) | (op == OP_IN) | (op == OP_OUT) | (op == OP_RECV) { return AF_REG }
     if (op == OP_MOV) | (op == OP_LOAD) | (op == OP_STORE) | (op == OP_ADD) | (op == OP_SUB) | (op == OP_MUL) | (op == OP_DIV) | (op == OP_MOD) | (op == OP_SHL) | (op == OP_SHR) | (op == OP_AND) | (op == OP_OR) | (op == OP_XOR) | (op == OP_CMP) | (op == OP_TEST) | (op == OP_SEND) | (op == OP_SPAWN) { return AF_REG_REG }
     if (op == OP_MOVI) | (op == OP_LOADI) | (op == OP_STOREI) | (op == OP_CMPI) | (op == OP_PUSHI) | (op == OP_MALLOC) { return AF_REG_IMM }
-    if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) { return AF_ADDR }
+    if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) | (op == OP_JC) | (op == OP_JNC) { return AF_ADDR }
     if (op == OP_OUTS) | (op == OP_COPY) { return AF_REG_REG_IMM }
     if op == OP_JOIN { return AF_JOIN }
     if op == OP_SYS { return AF_SYS }
@@ -347,6 +347,8 @@ func asm_lookup_mnemonic(name: str): int {
     if asm_eq_ci(u, "JGE") == 1 { return OP_JGE }
     if asm_eq_ci(u, "JLE") == 1 { return OP_JLE }
     if asm_eq_ci(u, "CALL") == 1 { return OP_CALL }
+    if asm_eq_ci(u, "JC") == 1 { return OP_JC }
+    if asm_eq_ci(u, "JNC") == 1 { return OP_JNC }
     if asm_eq_ci(u, "RET") == 1 { return OP_RET }
     if asm_eq_ci(u, "PUSH") == 1 { return OP_PUSH }
     if asm_eq_ci(u, "POP") == 1 { return OP_POP }

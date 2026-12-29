@@ -471,7 +471,7 @@ func repl_run(script_path: str): int {
     if str_len(script_path) > 0 { script_mode = 1 }
 
     dbg_init()
-    stdout("DBIS REPL v0.3\n")
+    stdout("DBIS REPL v0.4\n")
     stdout("type .help for commands\n")
 
     if (script_mode == 1) & (session_is_stdin_path(script_path) == 0) & (file_size(script_path) < 0) {

@@ -91,7 +91,7 @@ out=$("$COV" "$REPO_ROOT"/dbis/examples/*.dbis "$REPO_ROOT"/bin/*.bin 2>&1) || {
     fail "coverage examples and fixtures"
 }
 cov_lines=$(printf '%s\n' "$out" | grep -c '^COVERAGE OK ')
-[[ "$cov_lines" -eq 26 ]] || fail "expected 26 coverage reports, got $cov_lines"
+[[ "$cov_lines" -eq 29 ]] || fail "expected 29 coverage reports, got $cov_lines"
 pass "coverage all examples and fixtures"
 
 printf '\xff' > "$WORK/badop.bin"
@@ -115,7 +115,7 @@ out=$("$LINT" "$REPO_ROOT"/dbis/examples/*.dbis 2>&1) || {
     fail "lint examples"
 }
 lint_lines=$(printf '%s\n' "$out" | grep -c '^LINT OK ')
-[[ "$lint_lines" -eq 23 ]] || fail "expected 23 clean examples, got $lint_lines"
+[[ "$lint_lines" -eq 26 ]] || fail "expected 26 clean examples, got $lint_lines"
 pass "lint all examples"
 
 printf 'MOVI R0, 1   \nJMP NOWHERE\nHALT\nHALT\n' > "$WORK/bad.dbis"

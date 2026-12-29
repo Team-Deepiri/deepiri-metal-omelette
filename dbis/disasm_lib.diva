@@ -1,4 +1,4 @@
-// Real DBIS v0.3 disassembler.
+// Real DBIS v0.4 disassembler.
 //
 // API:
 //   disasm_decode(bytes: int): str - listing or "" on error
@@ -168,7 +168,7 @@ func disasm_decode(bytes: int): str {
                         if (op == OP_NOT) | (op == OP_NEG) | (op == OP_PUSH) | (op == OP_POP) | (op == OP_FREE) | (op == OP_IN) | (op == OP_OUT) | (op == OP_RECV) {
                             str_builder_append(out, dis_reg(b1))
                         } else {
-                            if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) {
+                            if (op == OP_JMP) | (op == OP_JZ) | (op == OP_JNZ) | (op == OP_JG) | (op == OP_JL) | (op == OP_JGE) | (op == OP_JLE) | (op == OP_CALL) | (op == OP_JC) | (op == OP_JNC) {
                                 str_builder_append(out, int_to_str(b1))
                                 str_builder_append(out, "          ; -> 0x")
                                 str_builder_append(out, dis_hex2(b1))
