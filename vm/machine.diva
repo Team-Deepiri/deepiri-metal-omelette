@@ -270,6 +270,13 @@ func om_sp_get(): int { return om_sp }
 func om_halted_get(): int { return om_halted }
 func om_error_get(): int { return om_error }
 func om_output_len(): int { return om_output_count }
+func om_input_len_get(): int { return om_input_len }
+func om_input_pos_get(): int { return om_input_pos }
+
+func om_input_at(i: int): int {
+    if (i < 0) | (i >= om_input_len) { return 0 - 1 }
+    return mem_get(om_input, i)
+}
 
 func om_agent_reg(id: int, r: int): int {
     if id < 0 { return 0 }

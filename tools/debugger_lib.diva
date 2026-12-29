@@ -33,18 +33,24 @@ var dbg_last_error = ""
 var dbg_bps = 0
 var dbg_watch = 0
 var dbg_bt = 0
+var dbg_wp = 0
+var dbg_wp_vals = 0
 var dbg_stop_reason = 1
 var dbg_out_pos = 0
 var dbg_resume_pc = 0 - 1
+var dbg_wp_message = ""
 
 func dbg_error(): str { return dbg_last_error }
 func dbg_is_loaded(): int { return dbg_loaded }
 func dbg_stop_reason_get(): int { return dbg_stop_reason }
+func dbg_watchpoint_message(): str { return dbg_wp_message }
 
 func dbg_ensure_vectors(): int {
     if dbg_bps == 0 { dbg_bps = int_vec_new() }
     if dbg_watch == 0 { dbg_watch = int_vec_new() }
     if dbg_bt == 0 { dbg_bt = int_vec_new() }
+    if dbg_wp == 0 { dbg_wp = int_vec_new() }
+    if dbg_wp_vals == 0 { dbg_wp_vals = int_vec_new() }
     return 0
 }
 
@@ -52,11 +58,16 @@ func dbg_init(): int {
     if dbg_bps != 0 { int_vec_free(dbg_bps) }
     if dbg_watch != 0 { int_vec_free(dbg_watch) }
     if dbg_bt != 0 { int_vec_free(dbg_bt) }
+    if dbg_wp != 0 { int_vec_free(dbg_wp) }
+    if dbg_wp_vals != 0 { int_vec_free(dbg_wp_vals) }
     dbg_bps = int_vec_new()
     dbg_watch = int_vec_new()
     dbg_bt = int_vec_new()
+    dbg_wp = int_vec_new()
+    dbg_wp_vals = int_vec_new()
     dbg_loaded = 0
     dbg_last_error = ""
+    dbg_wp_message = ""
     dbg_stop_reason = 1
     dbg_out_pos = 0
     dbg_resume_pc = 0 - 1
@@ -82,9 +93,14 @@ func dbg_load_path(path: str): int {
     if dbg_bps != 0 { int_vec_free(dbg_bps) }
     if dbg_watch != 0 { int_vec_free(dbg_watch) }
     if dbg_bt != 0 { int_vec_free(dbg_bt) }
+    if dbg_wp != 0 { int_vec_free(dbg_wp) }
+    if dbg_wp_vals != 0 { int_vec_free(dbg_wp_vals) }
     dbg_bps = int_vec_new()
     dbg_watch = int_vec_new()
     dbg_bt = int_vec_new()
+    dbg_wp = int_vec_new()
+    dbg_wp_vals = int_vec_new()
+    dbg_wp_message = ""
     return 0
 }
 
@@ -125,6 +141,307 @@ func dbg_break_clear(): int {
     int_vec_free(dbg_bps)
     dbg_bps = int_vec_new()
     return 0
+}
+
+func dbg_break_del(addr: int): int {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_bps)
+    var nv = int_vec_new()
+    var found = 0
+    var i = 0
+    while i < n {
+        var a = int_vec_get(dbg_bps, i)
+        if a == addr {
+            found = 1
+        } else {
+            int_vec_push(nv, a)
+        }
+        i = i + 1
+    }
+    int_vec_free(dbg_bps)
+    dbg_bps = nv
+    if found == 0 {
+        dbg_last_error = str_concat("no breakpoint at ", int_to_str(addr))
+        return 1
+    }
+    dbg_last_error = ""
+    return 0
+}
+
+func dbg_break_count(): int {
+    dbg_ensure_vectors()
+    return int_vec_len(dbg_bps)
+}
+
+func dbg_wp_find(r: int): int {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_wp)
+    var i = 0
+    while i < n {
+        if int_vec_get(dbg_wp, i) == r { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+func dbg_wp_add(r: int): int {
+    dbg_ensure_vectors()
+    if (r < 0) | (r > 15) {
+        dbg_last_error = "register out of range"
+        return 1
+    }
+    if dbg_wp_find(r) >= 0 { return 0 }
+    int_vec_push(dbg_wp, r)
+    int_vec_push(dbg_wp_vals, om_reg(r))
+    return 0
+}
+
+func dbg_wp_del(r: int): int {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_wp)
+    var nv = int_vec_new()
+    var nvv = int_vec_new()
+    var found = 0
+    var i = 0
+    while i < n {
+        var reg = int_vec_get(dbg_wp, i)
+        if reg == r {
+            found = 1
+        } else {
+            int_vec_push(nv, reg)
+            int_vec_push(nvv, int_vec_get(dbg_wp_vals, i))
+        }
+        i = i + 1
+    }
+    int_vec_free(dbg_wp)
+    int_vec_free(dbg_wp_vals)
+    dbg_wp = nv
+    dbg_wp_vals = nvv
+    if found == 0 {
+        dbg_last_error = "no watchpoint on that register"
+        return 1
+    }
+    dbg_last_error = ""
+    return 0
+}
+
+func dbg_wp_clear(): int {
+    dbg_ensure_vectors()
+    int_vec_free(dbg_wp)
+    int_vec_free(dbg_wp_vals)
+    dbg_wp = int_vec_new()
+    dbg_wp_vals = int_vec_new()
+    return 0
+}
+
+func dbg_wp_sync(): int {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_wp)
+    var nv = int_vec_new()
+    var i = 0
+    while i < n {
+        int_vec_push(nv, om_reg(int_vec_get(dbg_wp, i)))
+        i = i + 1
+    }
+    int_vec_free(dbg_wp_vals)
+    dbg_wp_vals = nv
+    return 0
+}
+
+func dbg_wp_check(): int {
+    dbg_ensure_vectors()
+    dbg_wp_message = ""
+    var n = int_vec_len(dbg_wp)
+    var nv = int_vec_new()
+    var changed = 0
+    var i = 0
+    while i < n {
+        var r = int_vec_get(dbg_wp, i)
+        var prev = int_vec_get(dbg_wp_vals, i)
+        var now = om_reg(r)
+        int_vec_push(nv, now)
+        if (now != prev) & (changed == 0) {
+            dbg_wp_message = str_concat("watchpoint R", str_concat(int_to_str(r),
+                str_concat(" changed ", str_concat(int_to_str(prev),
+                str_concat(" -> ", int_to_str(now))))))
+            changed = 1
+        }
+        i = i + 1
+    }
+    int_vec_free(dbg_wp_vals)
+    dbg_wp_vals = nv
+    return changed
+}
+
+func dbg_wps_text(): str {
+    dbg_ensure_vectors()
+    var n = int_vec_len(dbg_wp)
+    if n == 0 { return "(none)" }
+    var b = str_builder_new()
+    var i = 0
+    while i < n {
+        if i > 0 { str_builder_append(b, " ") }
+        str_builder_append(b, "R")
+        str_builder_append(b, int_to_str(int_vec_get(dbg_wp, i)))
+        str_builder_append(b, "=")
+        str_builder_append(b, int_to_str(int_vec_get(dbg_wp_vals, i)))
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_parse_hex_bytes(text: str): int {
+    var t = str_trim(text)
+    var n = str_len(t)
+    var buf = int_vec_new()
+    var i = 0
+    var hi = -1
+    while i < n {
+        var c = str_byte(t, i)
+        if session_is_space(c) == 1 {
+            if hi >= 0 {
+                int_vec_free(buf)
+                dbg_last_error = "input expects hex byte pairs"
+                return 0
+            }
+            i = i + 1
+        } else {
+            var d = -1
+            if (c >= 48) & (c <= 57) { d = c - 48 }
+            if (c >= 65) & (c <= 70) { d = c - 55 }
+            if (c >= 97) & (c <= 102) { d = c - 87 }
+            if d < 0 {
+                int_vec_free(buf)
+                dbg_last_error = "input expects hex byte pairs"
+                return 0
+            }
+            if hi < 0 {
+                hi = d
+            } else {
+                int_vec_push(buf, hi * 16 + d)
+                hi = -1
+            }
+            i = i + 1
+        }
+    }
+    if hi >= 0 {
+        int_vec_free(buf)
+        dbg_last_error = "input expects hex byte pairs"
+        return 0
+    }
+    dbg_last_error = ""
+    return buf
+}
+
+func dbg_set_input_hex(text: str): int {
+    var buf = dbg_parse_hex_bytes(text)
+    if buf == 0 { return 1 }
+    om_set_input(buf)
+    int_vec_free(buf)
+    dbg_wp_sync()
+    return 0
+}
+
+func dbg_set_input_ascii(text: str): int {
+    var buf = int_vec_new()
+    var n = str_len(text)
+    var i = 0
+    while i < n {
+        int_vec_push(buf, om_u8(str_byte(text, i)))
+        i = i + 1
+    }
+    om_set_input(buf)
+    int_vec_free(buf)
+    dbg_last_error = ""
+    dbg_wp_sync()
+    return 0
+}
+
+func dbg_input_text(): str {
+    var b = str_builder_new()
+    str_builder_append(b, "input len=")
+    str_builder_append(b, int_to_str(om_input_len_get()))
+    str_builder_append(b, " pos=")
+    str_builder_append(b, int_to_str(om_input_pos_get()))
+    str_builder_append(b, " bytes=")
+    var i = 0
+    while i < om_input_len_get() {
+        if i > 0 { str_builder_append(b, " ") }
+        str_builder_append(b, session_hex2(om_input_at(i)))
+        i = i + 1
+    }
+    str_builder_append(b, "\n")
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    return s
+}
+
+func dbg_list_text(start: int, count: int): str {
+    if dbg_loaded == 0 {
+        dbg_last_error = "no program loaded"
+        return ""
+    }
+    var from = start
+    if from < 0 { from = 0 }
+    var n = count
+    if n <= 0 { n = 16 }
+    var listing = disasm_decode(session_prog_get())
+    if str_len(disasm_error()) > 0 {
+        dbg_last_error = disasm_error()
+        return ""
+    }
+    dbg_last_error = ""
+    var b = str_builder_new()
+    var lines = session_line_count(listing)
+    var shown = 0
+    var i = 0
+    var pc = om_pc_get()
+    while i < lines {
+        var ln = session_line_at(listing, i)
+        if str_len(ln) >= 5 {
+            var addr = session_parse_uint(str_slice(ln, 0, 4))
+            if (addr >= from) & (addr < from + n) {
+                var atpc = 0
+                if addr == pc { atpc = 1 }
+                if atpc == 1 { str_builder_append(b, "*") } else { str_builder_append(b, " ") }
+                if dbg_has_break(addr) == 1 { str_builder_append(b, "B") } else { str_builder_append(b, " ") }
+                str_builder_append(b, " ")
+                str_builder_append(b, ln)
+                str_builder_append(b, "\n")
+                shown = shown + 1
+            }
+        }
+        i = i + 1
+    }
+    var s = str_builder_to_str(b)
+    str_builder_free(b)
+    if shown == 0 { return "(no instructions in range)\n" }
+    return s
+}
+
+func dbg_next(limit: int): int {
+    if dbg_loaded == 0 {
+        dbg_last_error = "no program loaded"
+        dbg_stop_reason = 3
+        return 0 - 1
+    }
+    var prog = session_prog_get()
+    var pc = om_pc_get()
+    var n = int_vec_len(prog)
+    var op = 0 - 1
+    if (pc >= 0) & (pc < n) { op = int_vec_get(prog, pc) }
+    if op != OP_CALL { return dbg_step() }
+    var ret = dbg_step()
+    if ret < 0 { return ret }
+    if ret == 1 { return 1 }
+    var target = pc + 2
+    var had = dbg_has_break(target)
+    if had == 0 { dbg_set_break(target) }
+    ret = dbg_continue(limit)
+    if had == 0 { dbg_break_del(target) }
+    return ret
 }
 
 func dbg_bt_pop(): int {
@@ -213,16 +530,23 @@ func dbg_continue(limit: int): int {
                 done = 1
                 ret = rc
             } else {
-                if rc == 1 {
-                    dbg_stop_reason = 1
+                if dbg_wp_check() == 1 {
+                    dbg_stop_reason = 4
+                    dbg_resume_pc = om_pc_get()
                     done = 1
-                    ret = 1
+                    ret = 4
                 } else {
-                    if (om_steps_get() - start) >= cap {
-                        dbg_last_error = "step limit reached"
-                        dbg_stop_reason = 2
+                    if rc == 1 {
+                        dbg_stop_reason = 1
                         done = 1
-                        ret = 0 - 97
+                        ret = 1
+                    } else {
+                        if (om_steps_get() - start) >= cap {
+                            dbg_last_error = "step limit reached"
+                            dbg_stop_reason = 2
+                            done = 1
+                            ret = 0 - 97
+                        }
                     }
                 }
             }
@@ -441,6 +765,10 @@ func dbg_state_text(): str {
     str_builder_append(b, dbg_breaks_text())
     str_builder_append(b, "\nwatches: ")
     str_builder_append(b, dbg_watches_text())
+    str_builder_append(b, "\nwatchpoints: ")
+    str_builder_append(b, dbg_wps_text())
+    str_builder_append(b, "\nstop_reason=")
+    str_builder_append(b, int_to_str(dbg_stop_reason))
     str_builder_append(b, "\n")
     var s = str_builder_to_str(b)
     str_builder_free(b)
@@ -451,12 +779,24 @@ func dbg_help_text(): str {
     var b = str_builder_new()
     str_builder_append(b, "commands:\n")
     str_builder_append(b, "  break <addr>       set breakpoint\n")
+    str_builder_append(b, "  breaks             list breakpoints\n")
+    str_builder_append(b, "  breakdel <addr>    remove one breakpoint\n")
+    str_builder_append(b, "  breakclear         remove all breakpoints\n")
     str_builder_append(b, "  step               execute one instruction\n")
+    str_builder_append(b, "  next               step over CALL\n")
     str_builder_append(b, "  continue           run to breakpoint or halt\n")
+    str_builder_append(b, "  list [start] [len] disassemble loaded code\n")
     str_builder_append(b, "  regs               show registers\n")
     str_builder_append(b, "  mem <start> <len>  dump RAM\n")
     str_builder_append(b, "  stack              dump the stack\n")
-    str_builder_append(b, "  watch <reg>        watch a register\n")
+    str_builder_append(b, "  watch [reg]        show/add watched registers\n")
+    str_builder_append(b, "  unwatch <reg>      remove a watched register\n")
+    str_builder_append(b, "  watchpoint <reg>   break when a register changes\n")
+    str_builder_append(b, "  unwatchpoint <reg> remove a register watchpoint\n")
+    str_builder_append(b, "  input <hex>        set VM input from hex byte pairs\n")
+    str_builder_append(b, "  input as [text]    set VM input from ASCII text\n")
+    str_builder_append(b, "  input              show VM input\n")
+    str_builder_append(b, "  reset              reload the current program\n")
     str_builder_append(b, "  backtrace          show real call frames\n")
     str_builder_append(b, "  state              show VM state\n")
     str_builder_append(b, "  quit               exit\n")
@@ -500,11 +840,11 @@ func dbg_handle_line(raw: str): int {
     var cmd = session_first_token(line)
     var rest = session_rest(line)
 
-    if str_eq(cmd, "quit") == 1 {
+    if (str_eq(cmd, "quit") == 1) | (str_eq(cmd, "exit") == 1) {
         stdout("bye\n")
         return 1
     }
-    if str_eq(cmd, "help") == 1 {
+    if (str_eq(cmd, "help") == 1) | (str_eq(cmd, "?") == 1) {
         stdout(dbg_help_text())
         return 0
     }
@@ -521,17 +861,58 @@ func dbg_handle_line(raw: str): int {
         stdout(str_concat("breakpoint set at 0x", str_concat(session_hex2(addr), "\n")))
         return 0
     }
+    if str_eq(cmd, "breaks") == 1 {
+        stdout(str_concat("breakpoints (", str_concat(int_to_str(dbg_break_count()),
+            str_concat("): ", str_concat(dbg_breaks_text(), "\n")))))
+        return 0
+    }
+    if str_eq(cmd, "breakdel") == 1 {
+        var addr = session_parse_uint(session_first_token(rest))
+        if addr < 0 {
+            stderr("debugger: usage: breakdel <addr>\n")
+            return 0
+        }
+        if dbg_break_del(addr) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("breakpoint removed at 0x", str_concat(session_hex2(addr), "\n")))
+        return 0
+    }
+    if str_eq(cmd, "breakclear") == 1 {
+        dbg_break_clear()
+        stdout("breakpoints cleared\n")
+        return 0
+    }
     if str_eq(cmd, "step") == 1 {
         var rc = dbg_step()
         if rc < 0 {
             stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
             return 0
         }
+        dbg_wp_check()
         dbg_flush_output()
         stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+        if str_len(dbg_watchpoint_message()) > 0 {
+            stdout(str_concat(dbg_watchpoint_message(), "\n"))
+        }
         return 0
     }
-    if str_eq(cmd, "continue") == 1 {
+    if str_eq(cmd, "next") == 1 {
+        var rc = dbg_next(100000)
+        dbg_flush_output()
+        if rc < 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+        } else {
+            if rc == 4 {
+                stdout(str_concat(dbg_watchpoint_message(), "\n"))
+            } else {
+                stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+            }
+        }
+        return 0
+    }
+    if (str_eq(cmd, "continue") == 1) | (str_eq(cmd, "run") == 1) {
         var rc = dbg_continue(100000)
         dbg_flush_output()
         if rc < 0 {
@@ -540,9 +921,41 @@ func dbg_handle_line(raw: str): int {
             if rc == 1 {
                 stdout("halted\n")
             } else {
-                stdout(str_concat("stopped at breakpoint pc=", str_concat(int_to_str(om_pc_get()), "\n")))
+                if rc == 4 {
+                    stdout(str_concat(dbg_watchpoint_message(), "\n"))
+                } else {
+                    stdout(str_concat("stopped at breakpoint pc=", str_concat(int_to_str(om_pc_get()), "\n")))
+                }
             }
         }
+        return 0
+    }
+    if str_eq(cmd, "list") == 1 {
+        var t1 = session_first_token(rest)
+        var after = session_rest(rest)
+        var t2 = session_first_token(after)
+        var start = 0
+        var count = 16
+        if str_len(t1) > 0 {
+            start = session_parse_uint(t1)
+            if start < 0 {
+                stderr("debugger: invalid start address\n")
+                return 0
+            }
+        }
+        if str_len(t2) > 0 {
+            count = session_parse_uint(t2)
+            if count <= 0 {
+                stderr("debugger: invalid length\n")
+                return 0
+            }
+        }
+        var listing = dbg_list_text(start, count)
+        if str_len(dbg_error()) > 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(listing)
         return 0
     }
     if str_eq(cmd, "regs") == 1 {
@@ -570,6 +983,107 @@ func dbg_handle_line(raw: str): int {
         }
         dbg_watch_reg(r)
         stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, "unwatch") == 1 {
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            dbg_ensure_vectors()
+            int_vec_free(dbg_watch)
+            dbg_watch = int_vec_new()
+            stdout("watches cleared\n")
+            return 0
+        }
+        var r = session_parse_reg(arg)
+        if r < 0 {
+            stderr("debugger: usage: unwatch <reg>\n")
+            return 0
+        }
+        var n = int_vec_len(dbg_watch)
+        var nv = int_vec_new()
+        var i = 0
+        while i < n {
+            var w = int_vec_get(dbg_watch, i)
+            if w != r { int_vec_push(nv, w) }
+            i = i + 1
+        }
+        int_vec_free(dbg_watch)
+        dbg_watch = nv
+        stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, "watchpoint") == 1 {
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            stdout(str_concat("watchpoints: ", str_concat(dbg_wps_text(), "\n")))
+            return 0
+        }
+        var r = session_parse_reg(arg)
+        if r < 0 {
+            stderr("debugger: usage: watchpoint <reg>\n")
+            return 0
+        }
+        if dbg_wp_add(r) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("watchpoints: ", str_concat(dbg_wps_text(), "\n")))
+        return 0
+    }
+    if str_eq(cmd, "unwatchpoint") == 1 {
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            dbg_wp_clear()
+            stdout("watchpoints cleared\n")
+            return 0
+        }
+        var r = session_parse_reg(arg)
+        if r < 0 {
+            stderr("debugger: usage: unwatchpoint <reg>\n")
+            return 0
+        }
+        if dbg_wp_del(r) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("watchpoints: ", str_concat(dbg_wps_text(), "\n")))
+        return 0
+    }
+    if str_eq(cmd, "input") == 1 {
+        var head = session_first_token(rest)
+        var arg = session_rest(rest)
+        if str_len(head) == 0 {
+            stdout(dbg_input_text())
+            return 0
+        }
+        if str_eq(head, "as") == 1 {
+            dbg_set_input_ascii(arg)
+            stdout(dbg_input_text())
+            return 0
+        }
+        if str_eq(head, "-") == 1 {
+            dbg_set_input_hex("")
+            stdout(dbg_input_text())
+            return 0
+        }
+        if dbg_set_input_hex(rest) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(dbg_input_text())
+        return 0
+    }
+    if str_eq(cmd, "reset") == 1 {
+        var path = session_path_get()
+        if str_len(path) == 0 {
+            stderr("debugger: no program loaded\n")
+            return 0
+        }
+        if dbg_load_path(path) != 0 {
+            stderr(str_concat("debugger: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("reloaded ", str_concat(path, "\n")))
         return 0
     }
     if str_eq(cmd, "backtrace") == 1 {

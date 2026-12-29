@@ -33,7 +33,7 @@ func components(): int {
     stdout("  Program catalog dbis/programs.diva     verifies all 23 example programs\n")
     stdout("  Examples        dbis/examples/*.dbis   23 runnable sources\n")
     stdout("  Analysis        tools/profiler.diva, tools/coverage.diva, tools/lint.diva\n")
-    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh, tests/programs.sh, tests/analysis.sh\n\n")
+    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh, tests/programs.sh, tests/analysis.sh, tests/debugger_ux.sh\n\n")
     return 0
 }
 
@@ -66,7 +66,8 @@ func gates(): int {
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/tools.sh\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/cli.sh\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/programs.sh\n")
-    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/analysis.sh\n\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/analysis.sh\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/debugger_ux.sh\n\n")
     return 0
 }
 
