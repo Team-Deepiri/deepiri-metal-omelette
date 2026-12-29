@@ -19,18 +19,120 @@ func repl_help_text(): str {
     str_builder_append(b, "  .load <path>          load .dbis or raw .bin\n")
     str_builder_append(b, "  .asm <in.dbis>        assemble to <in>.bin\n")
     str_builder_append(b, "  .disasm [path]        disassemble a file or loaded program\n")
+    str_builder_append(b, "  .list [start] [len]   disassemble loaded code window\n")
     str_builder_append(b, "  .run [limit]          run to breakpoint or halt\n")
     str_builder_append(b, "  .step                 execute one instruction\n")
+    str_builder_append(b, "  .next                 step over CALL\n")
     str_builder_append(b, "  .regs                 show registers\n")
     str_builder_append(b, "  .mem <start> <len>    dump RAM\n")
     str_builder_append(b, "  .stack                dump the stack\n")
+    str_builder_append(b, "  .backtrace            show real call frames\n")
     str_builder_append(b, "  .break <addr>         set a breakpoint\n")
-    str_builder_append(b, "  .watch <reg>          watch a register\n")
+    str_builder_append(b, "  .breaks               list breakpoints\n")
+    str_builder_append(b, "  .breakdel <addr>      remove one breakpoint\n")
+    str_builder_append(b, "  .breakclear           remove all breakpoints\n")
+    str_builder_append(b, "  .watch [reg]          show/add watched registers\n")
+    str_builder_append(b, "  .unwatch <reg>        remove a watched register\n")
+    str_builder_append(b, "  .watchpoint <reg>     break when a register changes\n")
+    str_builder_append(b, "  .unwatchpoint <reg>   remove a register watchpoint\n")
+    str_builder_append(b, "  .input <hex>          set VM input from hex byte pairs\n")
+    str_builder_append(b, "  .input as [text]      set VM input from ASCII text\n")
+    str_builder_append(b, "  .input                show VM input\n")
+    str_builder_append(b, "  .reset                reload the current program\n")
     str_builder_append(b, "  .state                show VM state\n")
     str_builder_append(b, "  .quit                 exit\n")
     var s = str_builder_to_str(b)
     str_builder_free(b)
     return s
+}
+
+func repl_cmd_list(rest: str): int {
+    var t1 = session_first_token(rest)
+    var after = session_rest(rest)
+    var t2 = session_first_token(after)
+    var start = 0
+    var count = 16
+    if str_len(t1) > 0 {
+        start = session_parse_uint(t1)
+        if start < 0 {
+            stderr("repl: invalid start address\n")
+            return 0
+        }
+    }
+    if str_len(t2) > 0 {
+        count = session_parse_uint(t2)
+        if count <= 0 {
+            stderr("repl: invalid length\n")
+            return 0
+        }
+    }
+    var listing = dbg_list_text(start, count)
+    if str_len(dbg_error()) > 0 {
+        stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+        return 0
+    }
+    stdout(listing)
+    return 0
+}
+
+func repl_cmd_input(rest: str): int {
+    var head = session_first_token(rest)
+    var arg = session_rest(rest)
+    if str_len(head) == 0 {
+        stdout(dbg_input_text())
+        return 0
+    }
+    if str_eq(head, "as") == 1 {
+        dbg_set_input_ascii(arg)
+        stdout(dbg_input_text())
+        return 0
+    }
+    if str_eq(head, "-") == 1 {
+        dbg_set_input_hex("")
+        stdout(dbg_input_text())
+        return 0
+    }
+    if dbg_set_input_hex(rest) != 0 {
+        stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+        return 0
+    }
+    stdout(dbg_input_text())
+    return 0
+}
+
+func repl_cmd_watchpoint(rest: str, add: int): int {
+    var arg = session_first_token(rest)
+    if str_len(arg) == 0 {
+        if add == 1 {
+            stdout(str_concat("watchpoints: ", str_concat(dbg_wps_text(), "\n")))
+        } else {
+            dbg_wp_clear()
+            stdout("watchpoints cleared\n")
+        }
+        return 0
+    }
+    var r = session_parse_reg(arg)
+    if r < 0 {
+        if add == 1 {
+            stderr("repl: usage: .watchpoint <reg>\n")
+        } else {
+            stderr("repl: usage: .unwatchpoint <reg>\n")
+        }
+        return 0
+    }
+    if add == 1 {
+        if dbg_wp_add(r) != 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+    } else {
+        if dbg_wp_del(r) != 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+    }
+    stdout(str_concat("watchpoints: ", str_concat(dbg_wps_text(), "\n")))
+    return 0
 }
 
 func repl_flush_output(): int {
@@ -138,7 +240,7 @@ func repl_handle_line(raw: str): int {
     var cmd = session_first_token(line)
     var rest = session_rest(line)
 
-    if str_eq(cmd, ".quit") == 1 {
+    if (str_eq(cmd, ".quit") == 1) | (str_eq(cmd, ".exit") == 1) {
         stdout("bye\n")
         return 1
     }
@@ -156,6 +258,10 @@ func repl_handle_line(raw: str): int {
     }
     if str_eq(cmd, ".disasm") == 1 {
         repl_cmd_disasm(rest)
+        return 0
+    }
+    if str_eq(cmd, ".list") == 1 {
+        repl_cmd_list(rest)
         return 0
     }
     if str_eq(cmd, ".run") == 1 {
@@ -179,6 +285,9 @@ func repl_handle_line(raw: str): int {
             if rc == 0 {
                 stdout(str_concat("[breakpoint at pc=", str_concat(int_to_str(om_pc_get()), "]\n")))
             }
+            if rc == 4 {
+                stdout(str_concat("[", str_concat(dbg_watchpoint_message(), "]\n")))
+            }
             if dbg_stop_reason_get() == 2 {
                 stderr("repl: step limit reached\n")
             }
@@ -195,7 +304,29 @@ func repl_handle_line(raw: str): int {
         if src < 0 {
             stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
         } else {
+            dbg_wp_check()
             stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+            if str_len(dbg_watchpoint_message()) > 0 {
+                stdout(str_concat(dbg_watchpoint_message(), "\n"))
+            }
+        }
+        return 0
+    }
+    if str_eq(cmd, ".next") == 1 {
+        if dbg_is_loaded() == 0 {
+            stderr("repl: no program loaded\n")
+            return 0
+        }
+        var src = dbg_next(100000)
+        repl_flush_output()
+        if src < 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+        } else {
+            if src == 4 {
+                stdout(str_concat("[", str_concat(dbg_watchpoint_message(), "]\n")))
+            } else {
+                stdout(str_concat("step: ", str_concat(dbg_brief_text(), "\n")))
+            }
         }
         return 0
     }
@@ -224,14 +355,98 @@ func repl_handle_line(raw: str): int {
         stdout(str_concat("breakpoint set at 0x", str_concat(session_hex2(addr), "\n")))
         return 0
     }
+    if str_eq(cmd, ".breaks") == 1 {
+        stdout(str_concat("breakpoints (", str_concat(int_to_str(dbg_break_count()),
+            str_concat("): ", str_concat(dbg_breaks_text(), "\n")))))
+        return 0
+    }
+    if str_eq(cmd, ".breakdel") == 1 {
+        var addr = session_parse_uint(session_first_token(rest))
+        if addr < 0 {
+            stderr("repl: usage: .breakdel <addr>\n")
+            return 0
+        }
+        if dbg_break_del(addr) != 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("breakpoint removed at 0x", str_concat(session_hex2(addr), "\n")))
+        return 0
+    }
+    if str_eq(cmd, ".breakclear") == 1 {
+        dbg_break_clear()
+        stdout("breakpoints cleared\n")
+        return 0
+    }
     if str_eq(cmd, ".watch") == 1 {
-        var r = session_parse_reg(session_first_token(rest))
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            stdout(dbg_watch_text())
+            return 0
+        }
+        var r = session_parse_reg(arg)
         if r < 0 {
             stderr("repl: usage: .watch <reg>\n")
             return 0
         }
         dbg_watch_reg(r)
         stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, ".unwatch") == 1 {
+        var arg = session_first_token(rest)
+        if str_len(arg) == 0 {
+            dbg_ensure_vectors()
+            int_vec_free(dbg_watch)
+            dbg_watch = int_vec_new()
+            stdout("watches cleared\n")
+            return 0
+        }
+        var r = session_parse_reg(arg)
+        if r < 0 {
+            stderr("repl: usage: .unwatch <reg>\n")
+            return 0
+        }
+        var n = int_vec_len(dbg_watch)
+        var nv = int_vec_new()
+        var i = 0
+        while i < n {
+            var w = int_vec_get(dbg_watch, i)
+            if w != r { int_vec_push(nv, w) }
+            i = i + 1
+        }
+        int_vec_free(dbg_watch)
+        dbg_watch = nv
+        stdout(dbg_watch_text())
+        return 0
+    }
+    if str_eq(cmd, ".watchpoint") == 1 {
+        repl_cmd_watchpoint(rest, 1)
+        return 0
+    }
+    if str_eq(cmd, ".unwatchpoint") == 1 {
+        repl_cmd_watchpoint(rest, 0)
+        return 0
+    }
+    if str_eq(cmd, ".input") == 1 {
+        repl_cmd_input(rest)
+        return 0
+    }
+    if str_eq(cmd, ".reset") == 1 {
+        var path = session_path_get()
+        if str_len(path) == 0 {
+            stderr("repl: no program loaded\n")
+            return 0
+        }
+        if dbg_load_path(path) != 0 {
+            stderr(str_concat("repl: ", str_concat(dbg_error(), "\n")))
+            return 0
+        }
+        stdout(str_concat("reloaded ", str_concat(path, "\n")))
+        return 0
+    }
+    if str_eq(cmd, ".backtrace") == 1 {
+        stdout(dbg_backtrace_text())
         return 0
     }
     if str_eq(cmd, ".state") == 1 {
