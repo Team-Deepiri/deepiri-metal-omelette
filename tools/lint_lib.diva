@@ -1,0 +1,150 @@
+import "std/io.diva"
+import "std/host.diva"
+import "std/str.diva"
+import "std/vec.diva"
+import "std/conv.diva"
+import "../cli/omelette_lib.diva"
+
+var lint_issues = 0
+
+func lint_reset(): int {
+    lint_issues = 0
+    return 0
+}
+
+func lint_issue(path: str, line_no: int, code: str, msg: str): int {
+    lint_issues = lint_issues + 1
+    stdout(str_concat(path, str_concat(":", str_concat(int_to_str(line_no),
+        str_concat(": ", str_concat(code, str_concat(": ", str_concat(msg, "\n"))))))))
+    return 0
+}
+
+func lint_has_trailing_space(line: str): int {
+    var n = str_len(line)
+    if n == 0 { return 0 }
+    var c = str_byte(line, n - 1)
+    if (c == 32) | (c == 9) { return 1 }
+    return 0
+}
+
+func lint_is_comment(line: str): int {
+    var t = str_trim(line)
+    if str_len(t) == 0 { return 1 }
+    if str_byte(t, 0) == 35 { return 1 }
+    if str_starts_with(t, "//") == 1 { return 1 }
+    return 0
+}
+
+func lint_check(path: str, src: str): int {
+    lint_reset()
+    asm_set_error("")
+    asm_pass1(src)
+    if str_len(asm_error()) > 0 {
+        lint_issue(path, 1, "L005", asm_error())
+    }
+
+    var nlines = session_line_count(src)
+    var halt_seen = 0
+    var halt_count = 0
+    var i = 0
+    while i < nlines {
+        var line = session_line_at(src, i)
+        var line_no = i + 1
+        var trimmed = str_trim(line)
+        if str_len(trimmed) > 0 {
+            if lint_has_trailing_space(line) == 1 {
+                lint_issue(path, line_no, "L001", "trailing whitespace")
+            }
+            if str_len(line) > 100 {
+                lint_issue(path, line_no, "L002", "line longer than 100 characters")
+            }
+            if lint_is_comment(line) == 0 {
+                var code = asm_strip_comment(line)
+                if asm_split_label(code) == 1 {
+                    code = asm_lbl_rest
+                    halt_seen = 0
+                }
+                var mn = asm_first_token(code)
+                if str_len(mn) > 0 {
+                    if halt_seen == 1 {
+                        lint_issue(path, line_no, "L004", "unreachable code after HALT")
+                    }
+                    if asm_eq_ci(mn, ".DBIS") != 1 {
+                        var op = asm_lookup_mnemonic(mn)
+                        if op < 0 {
+                            lint_issue(path, line_no, "L007", str_concat("unknown mnemonic '", str_concat(mn, "'")))
+                        } else {
+                            if op == OP_HALT {
+                                halt_seen = 1
+                                halt_count = halt_count + 1
+                            }
+                            if asm_mnemonic_form(op) == AF_ADDR {
+                                asm_split_operands(asm_rest_after_first(code))
+                                var target = asm_op_get(0)
+                                if (str_len(target) > 0) & (asm_lbl_find(target) < 0) & (session_parse_uint(target) < 0) {
+                                    lint_issue(path, line_no, "L006", str_concat("undefined label '", str_concat(target, "'")))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    if halt_count == 0 {
+        lint_issue(path, nlines, "L003", "missing HALT")
+    }
+    if lint_issues == 0 {
+        stdout(str_concat("LINT OK ", str_concat(path, " issues=0\n")))
+        return 0
+    }
+    stderr(str_concat("LINT FAIL ", str_concat(path, str_concat(" issues=", str_concat(int_to_str(lint_issues), "\n")))))
+    return 1
+}
+
+func lint_format(src: str): str {
+    var b = str_builder_new()
+    var nlines = session_line_count(src)
+    var i = 0
+    while i < nlines {
+        var line = str_trim_right(session_line_at(src, i))
+        var trimmed = str_trim(line)
+        if str_len(trimmed) == 0 {
+            str_builder_append(b, "\n")
+        } else if lint_is_comment(line) == 1 {
+            str_builder_append(b, trimmed)
+            str_builder_append(b, "\n")
+        } else {
+            var code = asm_strip_comment(line)
+            if asm_split_label(code) == 1 {
+                str_builder_append(b, asm_lbl_name_g)
+                if str_len(asm_lbl_rest) > 0 {
+                    str_builder_append(b, " ")
+                    str_builder_append(b, asm_lbl_rest)
+                }
+            } else {
+                str_builder_append(b, "    ")
+                str_builder_append(b, trimmed)
+            }
+            str_builder_append(b, "\n")
+        }
+        i = i + 1
+    }
+    var out = str_builder_to_str(b)
+    str_builder_free(b)
+    return out
+}
+
+func lint_run(path: str, format_mode: int): int {
+    if file_size(path) < 0 {
+        stderr(str_concat("lint: cannot read '", str_concat(path, "'\n")))
+        return 1
+    }
+    var src = read_file(path)
+    if format_mode == 1 {
+        stdout(lint_format(src))
+        return 0
+    }
+    return lint_check(path, src)
+}
