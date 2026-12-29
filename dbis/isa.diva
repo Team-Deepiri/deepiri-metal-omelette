@@ -1,4 +1,4 @@
-// DBIS v0.3 canonical ISA, decimal opcode values.
+// DBIS v0.4 canonical ISA, decimal opcode values.
 //
 // Encoding contract (all bytes are integers 0..255):
 //   no operand:            NOP(0) HALT(1) RET(56) PUSHF(67) YIELD(113)
@@ -11,7 +11,7 @@
 //   register + immediate:  MOVI(3) LOADI(6) STOREI(7) CMPI(34) PUSHI(66)
 //                          MALLOC(96) JOIN(114) (rd + agent id)
 //                          SYS(83) carries only the syscall id
-//   one address byte:      JMP/JZ/JNZ/JG/JL/JGE/JLE/CALL (48..56)
+//   one address byte:      JMP/JZ/JNZ/JG/JL/JGE/JLE/CALL/JC/JNC (48..58)
 //
 // OUTS and COPY take the packed register byte followed by a length byte.
 // Flags: Z=1, C=2, N=4, P=8. CMP/CMPI set Z/N/C/P from rd-rs (8-bit);
@@ -55,6 +55,8 @@ const OP_JGE = 53
 const OP_JLE = 54
 const OP_CALL = 55
 const OP_RET = 56
+const OP_JC = 57
+const OP_JNC = 58
 const OP_PUSH = 64
 const OP_POP = 65
 const OP_PUSHI = 66
@@ -98,6 +100,8 @@ func isa_operand_bytes(op: int): int {
     if op == OP_JGE { return 1 }
     if op == OP_JLE { return 1 }
     if op == OP_CALL { return 1 }
+    if op == OP_JC { return 1 }
+    if op == OP_JNC { return 1 }
     if op == OP_PUSHI { return 2 }
 
     if op == OP_OUTS { return 3 }
@@ -152,6 +156,8 @@ func isa_valid_opcode(op: int): int {
     if op == OP_JGE { return 1 }
     if op == OP_JLE { return 1 }
     if op == OP_CALL { return 1 }
+    if op == OP_JC { return 1 }
+    if op == OP_JNC { return 1 }
     if op == OP_RET { return 1 }
     if op == OP_PUSH { return 1 }
     if op == OP_POP { return 1 }
@@ -204,6 +210,8 @@ func isa_opcode_name(op: int): str {
     if op == OP_JGE { return "JGE" }
     if op == OP_JLE { return "JLE" }
     if op == OP_CALL { return "CALL" }
+    if op == OP_JC { return "JC" }
+    if op == OP_JNC { return "JNC" }
     if op == OP_RET { return "RET" }
     if op == OP_PUSH { return "PUSH" }
     if op == OP_POP { return "POP" }

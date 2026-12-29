@@ -118,7 +118,8 @@ func main(): int {
     int_vec_push(programs, pb_trap_recv())
     int_vec_push(programs, pb_timeout())
     int_vec_push(programs, pb_agents())
-    assert_eq_int(pb_coverage_count(programs), 48, "covered")
+    int_vec_push(programs, pb_v04())
+    assert_eq_int(pb_coverage_count(programs), 50, "covered")
     test_ok()
 
     var rc = test_summary()

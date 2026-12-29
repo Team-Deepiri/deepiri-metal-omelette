@@ -1,4 +1,4 @@
-// DBIS v0.3 virtual machine, implemented entirely in Diva.
+// DBIS v0.4 virtual machine, implemented entirely in Diva.
 //
 // State arrays are backed by std/mem pointers because Diva v0.5.0 global
 // `int[]` values silently read as zero across functions. The names below are
@@ -26,6 +26,7 @@ const OM_OUTPUT_CAP = 4096
 const OM_INPUT_CAP = 4096
 const OM_STACK_BOTTOM = 255
 const OM_HEAP_START = 224
+const OM_HEAP_CAP = 32
 const OM_AGENTS = 8
 const OM_FLAG_Z = 1
 const OM_FLAG_C = 2
@@ -55,6 +56,11 @@ var om_input_len = 0
 var om_input_pos = 0
 var om_output_count = 0
 var om_heap_top = 224
+var om_heap_live = 0
+var om_blk_n = 0
+var om_blk_addr = 0
+var om_blk_size = 0
+var om_blk_used = 0
 
 func om_u8(v: int): int {
     return v - (v / 256) * 256
@@ -165,7 +171,13 @@ func om_free_state(): int {
     if om_agent_pc != 0 { mem_free(om_agent_pc) }
     if om_agent_flags != 0 { mem_free(om_agent_flags) }
     if om_agent_runnable != 0 { mem_free(om_agent_runnable) }
+    if om_blk_addr != 0 { mem_free(om_blk_addr) }
+    if om_blk_size != 0 { mem_free(om_blk_size) }
+    if om_blk_used != 0 { mem_free(om_blk_used) }
     if om_prog != 0 { int_vec_free(om_prog) }
+    om_blk_addr = 0
+    om_blk_size = 0
+    om_blk_used = 0
     return 0
 }
 
@@ -181,6 +193,9 @@ func om_reset(): int {
     om_agent_pc = mem_alloc(OM_AGENTS * 8)
     om_agent_flags = mem_alloc(OM_AGENTS * 8)
     om_agent_runnable = mem_alloc(OM_AGENTS * 8)
+    om_blk_addr = mem_alloc(OM_HEAP_CAP * 8)
+    om_blk_size = mem_alloc(OM_HEAP_CAP * 8)
+    om_blk_used = mem_alloc(OM_HEAP_CAP * 8)
     om_prog = int_vec_new()
 
     om_fill(om_regs, 16, 0)
@@ -194,6 +209,9 @@ func om_reset(): int {
     om_fill(om_agent_flags, OM_AGENTS, 0)
     om_fill(om_agent_runnable, OM_AGENTS, 0)
     mem_set(om_agent_runnable, 0, 1)
+    om_fill(om_blk_addr, OM_HEAP_CAP, 0)
+    om_fill(om_blk_size, OM_HEAP_CAP, 0)
+    om_fill(om_blk_used, OM_HEAP_CAP, 0)
 
     om_pc = 0
     om_sp = OM_STACK_BOTTOM
@@ -206,7 +224,128 @@ func om_reset(): int {
     om_input_pos = 0
     om_output_count = 0
     om_heap_top = OM_HEAP_START
+    om_heap_live = 0
+    om_blk_n = 0
     return 0
+}
+
+func om_heap_free_bytes(): int {
+    return (256 - OM_HEAP_START) - om_heap_live
+}
+
+func om_input_remaining(): int {
+    var n = om_input_len - om_input_pos
+    if n < 0 { return 0 }
+    return n
+}
+
+func om_blk_insert(idx: int, addr: int, size: int, used: int): int {
+    if om_blk_n >= OM_HEAP_CAP {
+        om_error = 93
+        return 0 - om_error
+    }
+    var i = om_blk_n
+    while i > idx {
+        mem_set(om_blk_addr, i, mem_get(om_blk_addr, i - 1))
+        mem_set(om_blk_size, i, mem_get(om_blk_size, i - 1))
+        mem_set(om_blk_used, i, mem_get(om_blk_used, i - 1))
+        i = i - 1
+    }
+    mem_set(om_blk_addr, idx, addr)
+    mem_set(om_blk_size, idx, size)
+    mem_set(om_blk_used, idx, used)
+    om_blk_n = om_blk_n + 1
+    return 0
+}
+
+func om_blk_remove(idx: int): int {
+    var i = idx
+    while i < om_blk_n - 1 {
+        mem_set(om_blk_addr, i, mem_get(om_blk_addr, i + 1))
+        mem_set(om_blk_size, i, mem_get(om_blk_size, i + 1))
+        mem_set(om_blk_used, i, mem_get(om_blk_used, i + 1))
+        i = i + 1
+    }
+    om_blk_n = om_blk_n - 1
+    return 0
+}
+
+func om_heap_coalesce(): int {
+    var i = 0
+    while i < om_blk_n - 1 {
+        var used_i = mem_get(om_blk_used, i)
+        var used_j = mem_get(om_blk_used, i + 1)
+        var end_i = mem_get(om_blk_addr, i) + mem_get(om_blk_size, i)
+        if (used_i == 0) & (used_j == 0) & (end_i == mem_get(om_blk_addr, i + 1)) {
+            mem_set(om_blk_size, i, mem_get(om_blk_size, i) + mem_get(om_blk_size, i + 1))
+            om_blk_remove(i + 1)
+        } else {
+            i = i + 1
+        }
+    }
+    while om_blk_n > 0 {
+        var last = om_blk_n - 1
+        if mem_get(om_blk_used, last) != 0 {
+            return 0
+        }
+        om_heap_top = mem_get(om_blk_addr, last)
+        om_blk_remove(last)
+    }
+    om_heap_top = OM_HEAP_START
+    return 0
+}
+
+func om_heap_malloc(size: int): int {
+    if size == 0 {
+        return OM_HEAP_START
+    }
+    var i = 0
+    while i < om_blk_n {
+        if (mem_get(om_blk_used, i) == 0) & (mem_get(om_blk_size, i) >= size) {
+            var addr = mem_get(om_blk_addr, i)
+            var have = mem_get(om_blk_size, i)
+            if have > size {
+                var rc = om_blk_insert(i + 1, addr + size, have - size, 0)
+                if rc != 0 { return rc }
+                mem_set(om_blk_size, i, size)
+            }
+            mem_set(om_blk_used, i, 1)
+            om_heap_live = om_heap_live + size
+            return addr
+        }
+        i = i + 1
+    }
+    if om_heap_top + size > 256 {
+        om_error = 93
+        return 0 - om_error
+    }
+    if om_blk_n >= OM_HEAP_CAP {
+        om_error = 93
+        return 0 - om_error
+    }
+    var top = om_heap_top
+    mem_set(om_blk_addr, om_blk_n, top)
+    mem_set(om_blk_size, om_blk_n, size)
+    mem_set(om_blk_used, om_blk_n, 1)
+    om_blk_n = om_blk_n + 1
+    om_heap_top = om_heap_top + size
+    om_heap_live = om_heap_live + size
+    return top
+}
+
+func om_heap_free(addr: int): int {
+    var i = 0
+    while i < om_blk_n {
+        if (mem_get(om_blk_used, i) == 1) & (mem_get(om_blk_addr, i) == addr) {
+            om_heap_live = om_heap_live - mem_get(om_blk_size, i)
+            mem_set(om_blk_used, i, 0)
+            om_heap_coalesce()
+            return 0
+        }
+        i = i + 1
+    }
+    om_error = 93
+    return 0 - om_error
 }
 
 func om_load(prog: int): int {
@@ -548,7 +687,7 @@ func om_step(): int {
             om_set_reg(rd, result)
             return 0
         }
-        if op == OP_FREE { return 0 }
+        if op == OP_FREE { return om_heap_free(om_reg(rd)) }
         if op == OP_IN {
             if om_input_pos >= om_input_len {
                 om_set_reg(rd, 0)
@@ -571,7 +710,7 @@ func om_step(): int {
         }
     }
 
-    if (op >= 48) & (op <= 56) {
+    if (op >= 48) & (op <= 58) {
         addr = om_fetch_byte()
         if om_error != 0 { return 0 - om_error }
         if addr >= int_vec_len(om_prog) {
@@ -580,6 +719,7 @@ func om_step(): int {
         }
         var z = (om_flags / OM_FLAG_Z) - ((om_flags / OM_FLAG_Z) / 2) * 2
         var nf = (om_flags / OM_FLAG_N) - ((om_flags / OM_FLAG_N) / 2) * 2
+        var cf = (om_flags / OM_FLAG_C) - ((om_flags / OM_FLAG_C) / 2) * 2
         var take = 0
         if op == OP_JMP { take = 1 }
         if op == OP_JZ { take = z }
@@ -588,6 +728,8 @@ func om_step(): int {
         if op == OP_JL { take = nf }
         if op == OP_JGE { if nf == 0 { take = 1 } }
         if op == OP_JLE { if (z == 1) | (nf == 1) { take = 1 } }
+        if op == OP_JC { take = cf }
+        if op == OP_JNC { if cf == 0 { take = 1 } }
         if op == OP_CALL {
             trap = om_push(om_pc)
             if trap != 0 { return trap }
@@ -607,6 +749,10 @@ func om_step(): int {
             if imm == 1 { return om_output_append(om_reg(0)) }
             if imm == 2 { return om_output_ram(om_reg(0), om_reg(1)) }
             if imm == 3 { return om_output_decimal(om_reg(0)) }
+            if imm == 4 { return om_output_decimal(om_heap_free_bytes()) }
+            if imm == 5 { return om_output_decimal(om_heap_live) }
+            if imm == 6 { om_set_reg(0, om_heap_free_bytes()); return 0 }
+            if imm == 7 { om_set_reg(0, om_input_remaining()); return 0 }
             om_error = 94
             return 0 - om_error
         }
@@ -625,12 +771,8 @@ func om_step(): int {
             return 0
         }
         if op == OP_MALLOC {
-            result = om_heap_top
-            if om_heap_top + imm > 256 {
-                om_error = 93
-                return 0 - om_error
-            }
-            om_heap_top = om_heap_top + imm
+            result = om_heap_malloc(imm)
+            if om_error != 0 { return 0 - om_error }
             om_set_reg(rd, result)
             return 0
         }

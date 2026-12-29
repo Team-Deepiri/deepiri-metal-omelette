@@ -1,4 +1,4 @@
-// Runnable catalog and verifier for all 23 DBIS v0.3 example programs.
+// Runnable catalog and verifier for all 26 DBIS v0.4 example programs.
 //
 // Usage: programs [examples_dir]   (default: "dbis/examples")
 // Expected outputs are decimal byte lists; optional third field is input text.
@@ -9,7 +9,7 @@ import "std/str.diva"
 import "std/vec.diva"
 import "../cli/session.diva"
 
-const PROGRAMS = "add|8|\nbitwise|65,67,80,80,80,85,65|\ncall_fact|120|\ndecimal|49,54,56|\ndiv|3|\necho|90|Z\necho_in|90|Z\nfactorial|120|\nfib|55|\ngcd|6|\nloop|55|\nmax|77|\nmemcpy|79,75,33|\nmod_pow|81|\nmul|12|\nouts_hello|72,101,108,108,111|\nping|80,105,110,103|\nprime|1|\nreverse|83,73,66,68|\nspawn|65,66|\nstack|72,105,49|\nsub|7|\nsys_echo|65|"
+const PROGRAMS = "add|8|\nbitwise|65,67,80,80,80,85,65|\ncall_fact|120|\ncarry|66|\ndecimal|49,54,56|\ndiv|3|\necho|90|Z\necho_in|90|Z\nfactorial|120|\nfib|55|\ngcd|6|\nheap_reuse|65,50,52,56|\nloop|55|\nmax|77|\nmemcpy|79,75,33|\nmod_pow|81|\nmul|12|\nouts_hello|72,101,108,108,111|\nping|80,105,110,103|\nprime|1|\nreverse|83,73,66,68|\nspawn|65,66|\nstack|72,105,49|\nsub|7|\nsys_echo|65|\nsys_info|50,55,48|"
 
 func programs_dir(): str {
     if host_argc() >= 2 {
@@ -104,9 +104,9 @@ func main(): int {
         }
         i = i + 1
     }
-    if passed != 23 {
-        fail_line(str_concat("FAIL: expected 23 programs, ran ", int_to_str(passed)))
+    if passed != 26 {
+        fail_line(str_concat("FAIL: expected 26 programs, ran ", int_to_str(passed)))
     }
-    stdout("DBIS PROGRAMS OK 23/23\n")
+    stdout("DBIS PROGRAMS OK 26/26\n")
     return 0
 }

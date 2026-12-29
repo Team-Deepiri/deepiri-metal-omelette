@@ -43,7 +43,7 @@ out=$("$WORK/build/diva-native-exe" "$REPO_ROOT/dbis/examples" 2>&1) || {
     fail "programs catalog"
 }
 case "$out" in
-    *"DBIS PROGRAMS OK 23/23"*) printf '%s\n' "$out" ;;
+    *"DBIS PROGRAMS OK 26/26"*) printf '%s\n' "$out" ;;
     *) printf '%s\n' "$out"; fail "missing catalog marker" ;;
 esac
 

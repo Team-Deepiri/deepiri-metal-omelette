@@ -59,14 +59,14 @@ pass "help lists commands"
 # --- opcodes ----------------------------------------------------------------
 run_ome opcodes > "$WORK/opcodes.out" || fail "omelette opcodes"
 count=$(grep -c '^0x' "$WORK/opcodes.out" || true)
-[[ "$count" == "48" ]] || fail "expected 48 opcodes, got $count"
+[[ "$count" == "50" ]] || fail "expected 50 opcodes, got $count"
 for m in NOP HALT MOV MOVI LOAD STORE LOADI STOREI ADD SUB MUL DIV MOD SHL SHR \
          AND OR XOR NOT NEG CMP TEST CMPI JMP JZ JNZ JG JL JGE JLE CALL RET \
-         PUSH POP PUSHI PUSHF IN OUT OUTS SYS MALLOC FREE COPY SPAWN YIELD \
+         JC JNC PUSH POP PUSHI PUSHF IN OUT OUTS SYS MALLOC FREE COPY SPAWN YIELD \
          JOIN SEND RECV; do
     grep -q " $m$" "$WORK/opcodes.out" || fail "opcode missing: $m"
 done
-pass "opcodes 48/48"
+pass "opcodes 50/50"
 
 # --- assemble / disassemble -------------------------------------------------
 ADD_BIN="$WORK/add.bin"

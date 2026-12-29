@@ -1,4 +1,4 @@
-// CLI/test driver for the real DBIS v0.3 VM. Programs below are encoded with
+// CLI/test driver for the real DBIS v0.4 VM. Programs below are encoded with
 // int_vec_new/push and executed by machine.diva; every expectation comes from
 // VM state or VM output, never from a hard-coded string.
 
@@ -65,7 +65,7 @@ func main(): int {
         }
         op = op + 1
     }
-    assert_eq_int(valid, 48, "48 canonical opcodes")
+    assert_eq_int(valid, 50, "50 canonical opcodes")
     assert_eq_str(isa_opcode_name(OP_NOP), "NOP", "NOP name")
     assert_eq_str(isa_opcode_name(OP_RECV), "RECV", "RECV name")
     assert_eq_int(isa_operand_bytes(OP_NOP), 0, "NOP operands")
@@ -239,13 +239,20 @@ func main(): int {
     int_vec_push(programs, p)
     test_ok()
 
+    p = pb_v04()
+    test_begin("v0.4 carry / heap / SYS 4-7")
+    check_ok(p, 0, "v0.4")
+    check_output("B270275", "v0.4 output")
+    int_vec_push(programs, p)
+    test_ok()
+
     test_begin("opcode coverage")
     var covered = pb_coverage_count(programs)
-    assert_eq_int(covered, 48, "all 48 opcodes exercised")
+    assert_eq_int(covered, 50, "all 50 opcodes exercised")
     test_ok()
 
     var rc = test_summary()
-    stdout("VMCORE OK 48/48 OPCODES\n")
+    stdout("VMCORE OK 50/50 OPCODES\n")
 
     var i = 0
     while i < int_vec_len(programs) {
