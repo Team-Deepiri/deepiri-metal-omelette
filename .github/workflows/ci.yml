@@ -66,3 +66,9 @@ jobs:
           DIVA_ROOT: ${{ github.workspace }}/diva
           DIVA_DRIVER: ${{ runner.temp }}/diva-driver
         run: bash tests/programs.sh
+
+      - name: Run analysis tools gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/analysis.sh

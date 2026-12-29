@@ -1,0 +1,49 @@
+import "std/io.diva"
+import "std/host.diva"
+import "std/str.diva"
+import "std/conv.diva"
+import "profiler_lib.diva"
+
+func profiler_usage(): int {
+    stdout("usage: profiler <file> [--input <hex>] [--top <n>] [--limit <n>]\n")
+    return 0
+}
+
+func main(): int {
+    if host_argc() < 2 {
+        return profiler_usage()
+    }
+    var path = ""
+    var input_hex = ""
+    var limit = OM_DEFAULT_LIMIT
+    var top_n = 0
+    var i = 1
+    while i < host_argc() {
+        var arg = host_argv(i)
+        if str_eq(arg, "--input") == 1 {
+            i = i + 1
+            if i >= host_argc() { return profiler_usage() }
+            input_hex = host_argv(i)
+        } else if str_eq(arg, "--top") == 1 {
+            i = i + 1
+            if i >= host_argc() { return profiler_usage() }
+            top_n = session_parse_uint(host_argv(i))
+            if top_n < 0 { return profiler_usage() }
+        } else if str_eq(arg, "--limit") == 1 {
+            i = i + 1
+            if i >= host_argc() { return profiler_usage() }
+            limit = session_parse_uint(host_argv(i))
+            if limit <= 0 { return profiler_usage() }
+        } else if str_eq(arg, "--help") == 1 {
+            return profiler_usage()
+        } else {
+            if str_len(path) > 0 { return profiler_usage() }
+            path = arg
+        }
+        i = i + 1
+    }
+    if str_len(path) == 0 { return profiler_usage() }
+    var rc = prof_run(path, input_hex, limit, top_n)
+    if rc != 0 { exit(1) }
+    return 0
+}

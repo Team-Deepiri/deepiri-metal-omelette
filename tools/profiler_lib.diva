@@ -1,0 +1,196 @@
+import "std/io.diva"
+import "std/host.diva"
+import "std/str.diva"
+import "std/vec.diva"
+import "std/conv.diva"
+import "std/mem.diva"
+import "../cli/omelette_lib.diva"
+
+const PROF_SLOTS = 128
+
+var prof_counts = 0
+var prof_shown_flags = 0
+var prof_steps = 0
+var prof_instructions = 0
+var prof_trap = 0
+var prof_output_count = 0
+
+func prof_reset(): int {
+    if prof_counts != 0 { mem_free(prof_counts) }
+    if prof_shown_flags != 0 { mem_free(prof_shown_flags) }
+    prof_counts = mem_alloc(PROF_SLOTS * 8)
+    prof_shown_flags = mem_alloc(PROF_SLOTS * 8)
+    var i = 0
+    while i < PROF_SLOTS {
+        mem_set(prof_counts, i, 0)
+        mem_set(prof_shown_flags, i, 0)
+        i = i + 1
+    }
+    prof_steps = 0
+    prof_instructions = 0
+    prof_trap = 0
+    prof_output_count = 0
+    return 0
+}
+
+func prof_hex_val(c: int): int {
+    if (c >= 48) & (c <= 57) { return c - 48 }
+    if (c >= 65) & (c <= 70) { return c - 55 }
+    if (c >= 97) & (c <= 102) { return c - 87 }
+    return 0 - 1
+}
+
+func prof_parse_hex_input(s: str): int {
+    var out = int_vec_new()
+    var i = 0
+    var n = str_len(s)
+    while i < n {
+        if session_is_space(str_byte(s, i)) == 0 {
+            var hi = prof_hex_val(str_byte(s, i))
+            if hi < 0 {
+                int_vec_free(out)
+                return 0
+            }
+            if i + 1 >= n {
+                int_vec_free(out)
+                return 0
+            }
+            var lo = prof_hex_val(str_byte(s, i + 1))
+            if lo < 0 {
+                int_vec_free(out)
+                return 0
+            }
+            int_vec_push(out, hi * 16 + lo)
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+func prof_record(op: int): int {
+    if (op >= 0) & (op < PROF_SLOTS) {
+        if mem_get(prof_counts, op) == 0 { prof_instructions = prof_instructions + 1 }
+        mem_set(prof_counts, op, mem_get(prof_counts, op) + 1)
+    }
+    return 0
+}
+
+func prof_count_at(op: int): int {
+    if (op < 0) | (op >= PROF_SLOTS) { return 0 }
+    return mem_get(prof_counts, op)
+}
+
+func prof_shown(op: int): int {
+    if (op < 0) | (op >= PROF_SLOTS) { return 1 }
+    return mem_get(prof_shown_flags, op)
+}
+
+func prof_mark_shown(op: int): int {
+    if (op < 0) | (op >= PROF_SLOTS) { return 1 }
+    mem_set(prof_shown_flags, op, 1)
+    return 0
+}
+
+func prof_execute(input_hex: str, limit: int): int {
+    prof_reset()
+    var cap = limit
+    if cap <= 0 { cap = OM_DEFAULT_LIMIT }
+    var inbuf = prof_parse_hex_input(input_hex)
+    if inbuf == 0 {
+        stderr("profiler: --input expects hex byte pairs\n")
+        return 1
+    }
+    om_reset()
+    om_load(session_prog_get())
+    om_set_input(inbuf)
+    int_vec_free(inbuf)
+
+    var prog = session_prog_get()
+    var plen = int_vec_len(prog)
+    var active = 1
+    while active == 1 {
+        if om_halted_get() == 1 { active = 0 }
+        if (active == 1) & (prof_steps >= cap) {
+            stderr("profiler: step limit reached\n")
+            prof_trap = 97
+            return 1
+        }
+        if active == 1 {
+            var pc = om_pc_get()
+            if (pc < 0) | (pc >= plen) { active = 0 }
+            if active == 1 {
+                var op = om_u8(int_vec_get(prog, pc))
+                var rc = om_step()
+                prof_record(op)
+                prof_steps = prof_steps + 1
+                if rc == 1 { active = 0 }
+                if (rc != 0) & (active == 1) {
+                    prof_trap = om_error_get()
+                    stderr(str_concat("profiler: trap ", int_to_str(prof_trap)))
+                    stderr(str_concat(" at 0x", str_concat(session_hex2(pc), "\n")))
+                    return 1
+                }
+            }
+        }
+    }
+    prof_output_count = om_output_len()
+    return 0
+}
+
+func prof_line(op: int): str {
+    var name = isa_opcode_name(op)
+    var count = prof_count_at(op)
+    var pct = 0
+    if prof_steps > 0 {
+        pct = (count * 100) / prof_steps
+    }
+    var pad = str_repeat(" ", 6 - str_len(int_to_str(count)))
+    return str_concat("  0x", str_concat(session_hex2(op),
+        str_concat("  ", str_concat(name,
+        str_concat(pad, str_concat("count=", str_concat(int_to_str(count),
+        str_concat("  ", str_concat(int_to_str(pct), "%\n")))))))))
+}
+
+func prof_report(path: str, top_n: int): int {
+    stdout(str_concat("PROFILE ", str_concat(path,
+        str_concat(" bytes=", str_concat(int_to_str(int_vec_len(session_prog_get())),
+        str_concat(" steps=", str_concat(int_to_str(prof_steps),
+        str_concat(" unique=", str_concat(int_to_str(prof_instructions),
+        str_concat(" output=", str_concat(int_to_str(prof_output_count), "\n")))))))))))
+    var limit = top_n
+    if limit <= 0 { limit = PROF_SLOTS }
+    var printed = 0
+    while printed < limit {
+        var best = 0 - 1
+        var best_count = 0
+        var op = 0
+        while op < PROF_SLOTS {
+            if (prof_count_at(op) > best_count) & (prof_count_at(op) > 0) {
+                if prof_shown(op) == 0 {
+                    best = op
+                    best_count = prof_count_at(op)
+                }
+            }
+            op = op + 1
+        }
+        if best < 0 { printed = limit }
+        if best >= 0 {
+            prof_mark_shown(best)
+            stdout(prof_line(best))
+            printed = printed + 1
+        }
+    }
+    return 0
+}
+
+func prof_run(path: str, input_hex: str, limit: int, top_n: int): int {
+    if session_load(path) != 0 {
+        stderr(str_concat("profiler: ", str_concat(session_error(), "\n")))
+        return 1
+    }
+    var rc = prof_execute(input_hex, limit)
+    if rc != 0 { return 1 }
+    return prof_report(path, top_n)
+}

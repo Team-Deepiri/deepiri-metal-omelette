@@ -1,0 +1,112 @@
+import "std/io.diva"
+import "std/host.diva"
+import "std/str.diva"
+import "std/vec.diva"
+import "std/conv.diva"
+import "std/mem.diva"
+import "../cli/omelette_lib.diva"
+
+const COV_SLOTS = 128
+var cov_opcode_total = 0
+
+var cov_counts = 0
+var cov_instructions = 0
+var cov_covered = 0
+var cov_last_error = ""
+var cov_missing = ""
+
+func cov_reset(): int {
+    if cov_counts != 0 { mem_free(cov_counts) }
+    cov_counts = mem_alloc(COV_SLOTS * 8)
+    var i = 0
+    while i < COV_SLOTS {
+        mem_set(cov_counts, i, 0)
+        i = i + 1
+    }
+    cov_instructions = 0
+    cov_covered = 0
+    cov_last_error = ""
+    cov_missing = ""
+    cov_opcode_total = 0
+    var total = 0
+    while total < COV_SLOTS {
+        cov_opcode_total = cov_opcode_total + isa_valid_opcode(total)
+        total = total + 1
+    }
+    return 0
+}
+
+func cov_error(): str { return cov_last_error }
+func cov_missing_text(): str { return cov_missing }
+func cov_covered_get(): int { return cov_covered }
+func cov_instructions_get(): int { return cov_instructions }
+
+func cov_count_at(op: int): int {
+    if (op < 0) | (op >= COV_SLOTS) { return 0 }
+    return mem_get(cov_counts, op)
+}
+
+func cov_analyze(prog: int): int {
+    cov_reset()
+    var n = int_vec_len(prog)
+    if n > 256 {
+        cov_last_error = "program exceeds 256-byte PC address space"
+        return 1
+    }
+    var pc = 0
+    while pc < n {
+        var op = om_u8(int_vec_get(prog, pc))
+        if isa_valid_opcode(op) == 0 {
+            cov_last_error = str_concat("invalid opcode 0x", str_concat(session_hex2(op),
+                str_concat(" at 0x", session_hex2(pc))))
+            return 1
+        }
+        var need = 1 + isa_encoding_bytes(op)
+        if pc + need > n {
+            cov_last_error = str_concat("truncated instruction at 0x", session_hex2(pc))
+            return 1
+        }
+        if cov_count_at(op) == 0 { cov_covered = cov_covered + 1 }
+        mem_set(cov_counts, op, cov_count_at(op) + 1)
+        cov_instructions = cov_instructions + 1
+        pc = pc + need
+    }
+    var missing = str_builder_new()
+    var first = 1
+    var op = 0
+    while op < 128 {
+        if (isa_valid_opcode(op) == 1) & (cov_count_at(op) == 0) {
+            if first == 0 { str_builder_append(missing, " ") }
+            str_builder_append(missing, isa_opcode_name(op))
+            first = 0
+        }
+        op = op + 1
+    }
+    cov_missing = str_builder_to_str(missing)
+    str_builder_free(missing)
+    return 0
+}
+
+func cov_report(path: str, prog: int): int {
+    var rc = cov_analyze(prog)
+    stdout(str_concat("COVERAGE ", str_concat(path,
+        str_concat(" bytes=", str_concat(int_to_str(int_vec_len(prog)),
+        str_concat(" instructions=", str_concat(int_to_str(cov_instructions),
+        str_concat(" covered=", str_concat(int_to_str(cov_covered),
+        str_concat("/", str_concat(int_to_str(cov_opcode_total), "\n")))))))))))
+    if rc != 0 {
+        stderr(str_concat("COVERAGE FAIL ", str_concat(cov_last_error, "\n")))
+        return 1
+    }
+    stdout(str_concat("COVERAGE OK ", cov_missing))
+    stdout("\n")
+    return 0
+}
+
+func cov_run(path: str): int {
+    if session_load(path) != 0 {
+        stderr(str_concat("coverage: ", str_concat(session_error(), "\n")))
+        return 1
+    }
+    return cov_report(path, session_prog_get())
+}
