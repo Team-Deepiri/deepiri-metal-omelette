@@ -78,3 +78,9 @@ jobs:
           DIVA_ROOT: ${{ github.workspace }}/diva
           DIVA_DRIVER: ${{ runner.temp }}/diva-driver
         run: bash tests/debugger_ux.sh
+
+      - name: Run docs and reference-tool gate
+        env:
+          DIVA_ROOT: ${{ github.workspace }}/diva
+          DIVA_DRIVER: ${{ runner.temp }}/diva-driver
+        run: bash tests/docs.sh

@@ -5,7 +5,7 @@ import "std/io.diva"
 import "std/conv.diva"
 
 func title(): int {
-    stdout("=== deepiri-metal-omelette: DBIS v0.3 ===\n")
+    stdout("=== deepiri-metal-omelette: DBIS v0.4 ===\n")
     stdout("Deepiri's binary execution substrate, implemented in pure Diva.\n\n")
     return 0
 }
@@ -22,7 +22,7 @@ func architecture(): int {
 
 func components(): int {
     stdout("## Components (all real, not print-only)\n")
-    stdout("  VM              vm/machine.diva        48 opcodes, flags, stack, RAM, SYS, malloc/copy, agents\n")
+    stdout("  VM              vm/machine.diva        50 opcodes, flags, stack, RAM, SYS, malloc/copy, agents\n")
     stdout("  Test builders   vm/progs.diva          encodes every test program from dbis/isa.diva\n")
     stdout("  ISA             dbis/isa.diva          canonical opcode/encoding tables\n")
     stdout("  Assembler       tools/assembler.diva   two-pass labels, pseudo-immediates, .bin output\n")
@@ -30,10 +30,10 @@ func components(): int {
     stdout("  Debugger        tools/debugger.diva    break/step/regs/mem/stack/watch/backtrace/state\n")
     stdout("  REPL            tools/repl.diva        .load/.step/.regs/.run/.quit\n")
     stdout("  Reference       dbis/{opcodes,spec,errors,memory,ascii,lib}.diva\n")
-    stdout("  Program catalog dbis/programs.diva     verifies all 23 example programs\n")
-    stdout("  Examples        dbis/examples/*.dbis   23 runnable sources\n")
+    stdout("  Program catalog dbis/programs.diva     verifies all 26 example programs\n")
+    stdout("  Examples        dbis/examples/*.dbis   26 runnable sources\n")
     stdout("  Analysis        tools/profiler.diva, tools/coverage.diva, tools/lint.diva\n")
-    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh, tests/programs.sh, tests/analysis.sh, tests/debugger_ux.sh\n\n")
+    stdout("  Gates           tests/vm.sh, tests/tools.sh, tests/cli.sh, tests/programs.sh, tests/analysis.sh, tests/debugger_ux.sh, tests/docs.sh\n\n")
     return 0
 }
 
@@ -67,16 +67,17 @@ func gates(): int {
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/cli.sh\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/programs.sh\n")
     stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/analysis.sh\n")
-    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/debugger_ux.sh\n\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/debugger_ux.sh\n")
+    stdout("  DIVA_ROOT=/path/to/diva DIVA_DRIVER=/tmp/diva-driver bash tests/docs.sh\n\n")
     return 0
 }
 
 func opcodes(): int {
-    stdout("## DBIS v0.3\n")
-    stdout("  48 opcodes from 0x00 to 0x74; run dbis/opcodes.diva or `omelette opcodes`.\n")
+    stdout("## DBIS v0.4\n")
+    stdout("  50 opcodes from 0x00 to 0x74; run dbis/opcodes.diva or `omelette opcodes`.\n")
     stdout("  R0-R15: 16 general registers; PC indexes a separate program vector.\n")
-    stdout("  Flags Z=1 C=2 N=4 P=8; CMP/CMPI set all four; TEST sets Z/P.\n")
-    stdout("  RAM 0..255; SP starts 255 and grows down; heap bumps up from 224.\n")
+    stdout("  Flags Z=1 C=2 N=4 P=8; CMP/CMPI set all four; TEST sets Z/P; JC/JNC read C.\n")
+    stdout("  RAM 0..255; SP starts 255 and grows down; heap first-fits from 224.\n")
     stdout("  Program encoding: none, reg, packed pair, reg+imm, address, pair+len, syscall.\n\n")
     return 0
 }
@@ -86,9 +87,9 @@ func limitations(): int {
     stdout("  - Values, immediates and addresses are 8-bit; RAM is 256 bytes.\n")
     stdout("  - IN consumes a simulated input buffer, not a live OS stream.\n")
     stdout("  - Agents are cooperative and single-process; no OS threads or preemption.\n")
-    stdout("  - FREE is a no-op and MALLOC is a monotonic bump allocator from 224.\n")
+    stdout("  - Heap is 32 bytes; there is still no stack/heap collision guard.\n")
     stdout("  - The VM interprets DBIS bytes; it does not execute native hardware.\n")
-    stdout("  - Branches test Z/N only; C is recorded but not used by Jcc.\n\n")
+    stdout("  - JG/JL/JGE/JLE still test Z/N; use JC/JNC for unsigned compares.\n\n")
     return 0
 }
 
