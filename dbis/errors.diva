@@ -1,4 +1,4 @@
-// Reference tool: the real DBIS v0.3 VM trap codes.
+// Reference tool: the real DBIS v0.4 VM trap codes.
 //
 // Values match vm/machine.diva: om_error is set to one of these codes and
 // om_step() returns its negation. Codes 0-89 are not used as VM traps.
@@ -27,12 +27,12 @@ func show_row(code: int, where: str, meaning: str): int {
 }
 
 func main(): int {
-    stdout("=== DBIS v0.3 VM traps ===\n")
+    stdout("=== DBIS v0.4 VM traps ===\n")
     stdout("code  raised by            meaning\n")
     show_row(ERR_DIV_ZERO, "DIV, MOD             ", "division or modulo by zero")
     show_row(ERR_STACK_UNDERFLOW, "POP, RET             ", "stack is empty (SP == 255)")
     show_row(ERR_STACK_OVERFLOW, "PUSH, PUSHI, CALL    ", "stack is full (SP == 0)")
-    show_row(ERR_MEMORY_BOUNDS, "MALLOC, COPY, OUTS   ", "address/length past 255, SYS 2, mailbox full, jump past program")
+    show_row(ERR_MEMORY_BOUNDS, "MALLOC, FREE, COPY   ", "heap overrun, invalid FREE, COPY/OUTS/SYS 2 past 255, mailbox full, jump past program")
     show_row(ERR_BAD_OPCODE, "om_step              ", "undefined opcode, truncated instruction or unknown SYS id")
     show_row(ERR_BAD_AGENT, "JOIN, SEND, SPAWN    ", "agent id outside 1-7; SPAWN with no free slot")
     show_row(ERR_EMPTY, "IN, RECV             ", "input exhausted or mailbox empty")

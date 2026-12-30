@@ -1,6 +1,6 @@
 # Architecture
 
-`deepiri-metal-omelette` is a small, self-contained DBIS v0.3 toolchain and
+`deepiri-metal-omelette` is a small, self-contained DBIS v0.4 toolchain and
 virtual machine. Everything executable is pure Diva; shell appears only in the
 test gates and CI.
 
@@ -53,7 +53,7 @@ The machine owns global state shared by all agents:
 | Registers and flags | `om_regs`, `om_flags`, `om_pc` | Current agent's live register file |
 | RAM | `om_ram` | 256 bytes; stack and heap share it |
 | Stack pointer | `om_sp` | Global; starts at 255, grows down |
-| Heap top | `om_heap_top` | Global; starts at 224, grows up |
+| Heap | first-fit tables, `om_heap_top` | Global; starts at 224; FREE reuses and coalesces |
 | Input buffer | `om_input`, `om_input_len`, `om_input_pos` | Simulated, 4096 bytes |
 | Output buffer | `om_output`, `om_output_count` | 4096 bytes |
 | Mailboxes | `om_mailbox`, `om_mailbox_len` | 8 slots x 8 bytes; slots 1-7 usable |
@@ -139,11 +139,15 @@ receives or traps. There is no timer, preemption or OS thread.
 
 ```
 tests/vm.sh      -> vm/omelette.diva, vm/tests.diva, vm/test_suite.diva,
-                    vm/benchmarks.diva, bin/*.bin fixtures, 48/48 opcodes
+                    vm/benchmarks.diva, bin/*.bin fixtures, 50/50 opcodes
 tests/tools.sh   -> assemble all examples, disassemble/run representative ones,
-                    pseudo-immediates, error paths, 48/48 coverage
+                    pseudo-immediates, error paths, 50/50 coverage
 tests/cli.sh     -> build CLI, help, opcodes, asm, disasm, run, debug, repl,
                     error paths, stdin
+tests/programs.sh -> assemble and run all 26 example programs
+tests/analysis.sh -> profiler, coverage, lint
+tests/debugger_ux.sh -> debugger/REPL listing, watches, input, reset
+tests/docs.sh    -> reference tools, README.diva, spec.md v0.4 markers
 ```
 
 `tests/*.sh` locate a driver via `DIVA_DRIVER` or build one from `DIVA_ROOT`.

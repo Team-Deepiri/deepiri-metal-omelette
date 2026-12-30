@@ -1,4 +1,4 @@
-// Reference tool: print the real DBIS v0.3 opcode table from dbis/isa.diva.
+// Reference tool: print the real DBIS v0.4 opcode table from dbis/isa.diva.
 //
 // Every row comes from isa_valid_opcode()/isa_opcode_name(); there is no
 // hard-coded mnemonic table here.
@@ -29,7 +29,7 @@ func op_hex2(v: int): str {
 }
 
 func main(): int {
-    stdout("=== DBIS v0.3 opcodes (48) ===\n")
+    stdout("=== DBIS v0.4 opcodes (50) ===\n")
     stdout("hex   dec  mnemonic  operands  encoding-bytes\n")
 
     var op = 0

@@ -1,4 +1,4 @@
-# DBIS: Deepiri Binary Instruction Set v0.3
+# DBIS: Deepiri Binary Instruction Set v0.4
 
 DBIS is the tiny register-based bytecode that `deepiri-metal-omelette` executes.
 The canonical machine-readable definition is `dbis/isa.diva`; the executable
@@ -35,7 +35,7 @@ Writes wrap modulo 256.
 program vector   separate byte vector, indexed by PC, not part of RAM
 RAM              256 bytes, addresses 0-255, values 0-255
 stack            same RAM array; SP starts 255, push stores at --SP
-heap             same RAM array; bump allocator starts at 224
+heap             same RAM array; first-fit allocator starts at 224
 input buffer     4096 bytes, consumed by IN
 output buffer    4096 bytes, appended by OUT/OUTS/SYS
 mailboxes        8 slots x 8 bytes, addressable for slots 1-7
@@ -45,9 +45,13 @@ agent state      separate PC, flags, runnable flag and 16-register file per slot
 - **Stack:** empty when `SP == 255`; a push decrements `SP` and stores at the new
   `SP`. Pushing when `SP == 0` traps 92; popping/RET when `SP == 255` traps 91.
   The usable stored range is 0..254.
-- **Heap:** `MALLOC` returns the current heap top and advances it by the
-  requested byte count. It starts at 224. `FREE` is a no-op. There is no reuse
-  and no stack/heap collision guard beyond the 0..255 checks.
+- **Heap:** the heap occupies RAM 224..255. `MALLOC` of size 0 returns 224
+  without allocating. A nonzero `MALLOC` first-fits a free block large enough
+  for the request, splitting any remainder, otherwise it bumps the heap top.
+  `FREE` takes the start address of a live block, marks it free, coalesces
+  adjacent free blocks, and retracts the heap top when the last block is free.
+  `FREE` of any other address, including a double free, traps 93. There is no
+  stack/heap collision guard beyond the 0..255 checks.
 - **LOAD/STORE bounds:** `LOAD` from an out-of-range address reads 0. `STORE` to
   an out-of-range address is ignored. `LOADI`/`STOREI` addresses come from an
   immediate byte and are therefore always 0..255. `COPY`, `OUTS` and `SYS 2` trap
@@ -131,6 +135,8 @@ Arithmetic instructions do **not** update flags.
 | 54 | 0x36 | JLE | `addr` | Jump if `Z == 1 \|\| N == 1` |
 | 55 | 0x37 | CALL | `addr` | Push `PC`, then `PC = addr` |
 | 56 | 0x38 | RET | - | `PC = pop()` |
+| 57 | 0x39 | JC | `addr` | Jump if `C == 1` |
+| 58 | 0x3A | JNC | `addr` | Jump if `C == 0` |
 
 ### Stack
 
@@ -148,14 +154,14 @@ Arithmetic instructions do **not** update flags.
 | 80 | 0x50 | IN | `Rd` | Read next simulated input byte; trap 96 when exhausted |
 | 81 | 0x51 | OUT | `Rs` | Append `Rs` to output |
 | 82 | 0x52 | OUTS | `Rd, Rs, len` | Output `len` bytes from `RAM[R[Rd]]` |
-| 83 | 0x53 | SYS | `id` | System call 0-3 |
+| 83 | 0x53 | SYS | `id` | System call 0-7 |
 
 ### Memory allocation and copy
 
 | Op | Hex | Mnemonic | Operands | Effect |
 |----|-----|----------|----------|--------|
-| 96 | 0x60 | MALLOC | `Rd, size` | `Rd = heap_top; heap_top += size`; trap 93 on overrun |
-| 97 | 0x61 | FREE | `Rs` | No-op |
+| 96 | 0x60 | MALLOC | `Rd, size` | Allocate `size` bytes; `Rd` is the block start; trap 93 on overrun |
+| 97 | 0x61 | FREE | `Rs` | Release the live block starting at `Rs`; trap 93 if `Rs` is not a live start |
 | 98 | 0x62 | COPY | `Rd, Rs, len` | Copy `len` bytes in RAM; trap 93 on bounds |
 
 ### Agents
@@ -177,12 +183,10 @@ difference. `P` is 1 when the number of set bits in the result is odd.
 - `CMP Rd, Rs` and `CMPI Rd, imm` set all four flags from `Rd - source`.
 - `TEST Rd, Rs` sets `Z` and `P` from `Rd & Rs`; `C` is 0 and `N` is not set.
 
-Because branches test `Z` and `N`, the comparison works as an unsigned compare
-only while the byte difference does not cross the 128 boundary in a way that
-flips bit 7. The `C` flag records the true borrow on `CMP`/`CMPI`, but the `Jcc`
-instructions in this version do not read `C`. Keep compared values in a range
-where the 8-bit sign bit matches the intended ordering, or compare via `CMPI`
-against the exact boundary.
+`JG`/`JL`/`JGE`/`JLE` still read `Z` and `N`. Those signed-style tests can alias
+when the 8-bit difference crosses the sign-bit boundary. `JC` and `JNC` read
+`C`, which `CMP`/`CMPI` set from the true unsigned borrow, so unsigned compares
+should use `JC`/`JNC`.
 
 ## Traps
 
@@ -194,7 +198,7 @@ on a trap. `om_error_get()` returns the positive code.
 | 90 | Divide by zero | `DIV`, `MOD` with a zero divisor |
 | 91 | Stack underflow | `POP` or `RET` when `SP == 255` |
 | 92 | Stack overflow | `PUSH`, `PUSHI` or `CALL` when `SP == 0` |
-| 93 | Memory bounds | `MALLOC` overrun; `COPY`/`OUTS`/`SYS 2` past 255; jump/call past program; mailbox full |
+| 93 | Memory bounds | `MALLOC` overrun; invalid `FREE`; `COPY`/`OUTS`/`SYS 2` past 255; jump/call past program; mailbox full |
 | 94 | Bad opcode | Unknown opcode; truncated instruction; unknown `SYS` id |
 | 95 | Bad agent id | `JOIN` invalid/current; `SEND` target 0 or 8-15; `SPAWN` with no free slot |
 | 96 | Empty | `IN` with no input left; `RECV` on an empty or main mailbox |
@@ -208,6 +212,10 @@ on a trap. `om_error_get()` returns the positive code.
 | 1 | Append `R0` as one byte to output |
 | 2 | Append `R1` bytes from `RAM[R0]` to output; trap 93 on bounds |
 | 3 | Append `R0` as unsigned decimal ASCII to output |
+| 4 | Print remaining free heap bytes as unsigned decimal (`32 - live`) |
+| 5 | Print live allocated heap bytes as unsigned decimal |
+| 6 | Set `R0` to remaining free heap bytes |
+| 7 | Set `R0` to remaining input bytes, wrapped to 8 bits |
 
 Any other id traps 94.
 
@@ -304,12 +312,15 @@ Bytes: `03 00 05 03 01 03 10 01 51 00 01` (11 bytes). It outputs byte value 8.
 - v0.1: stack-based, one-byte opcodes, basic operations.
 - v0.2: control flow and I/O.
 - v0.3: register-based encoding, 48 opcodes, flags, agents, memory operations.
+- v0.4: `JC`/`JNC`, first-fit heap with `FREE` reuse, `SYS 4-7` heap/input counters.
 
-Known limits of v0.3:
+Known limits of v0.4:
 
 - Values, immediates, lengths and addresses are 8-bit; RAM is 256 bytes.
 - Input is a preloaded simulated buffer; there is no live stdin path in the VM.
-- `FREE` is a no-op and the heap is a monotonic bump allocator.
+- The heap is 32 bytes (224..255). There is still no stack/heap collision guard
+  beyond the 0..255 checks.
 - Agents are cooperative and single-process; there is no preemption.
-- Conditional branches read `Z`/`N`, not `C`; see the comparison note above.
+- `JG`/`JL`/`JGE`/`JLE` still read `Z`/`N`; use `JC`/`JNC` for unsigned order.
+- `SYS 7` writes remaining input into 8-bit `R0`, so counts above 255 wrap.
 - The VM interprets DBIS bytecode and does not execute native hardware.

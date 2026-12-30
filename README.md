@@ -1,6 +1,6 @@
 # deepiri-metal-omelette
 
-Deepiri's binary execution substrate: a register-based DBIS v0.3 virtual
+Deepiri's binary execution substrate: a register-based DBIS v0.4 virtual
 machine, assembler, disassembler, debugger, REPL and CLI implemented in pure
 Diva. Shell is used only for test gates and CI.
 
@@ -12,9 +12,11 @@ Diva. Shell is used only for test gates and CI.
 
 The VM, assembler, disassembler, CLI, debugger, REPL, examples and test gates
 are all implemented and exercised by `tests/vm.sh`, `tests/tools.sh`,
-`tests/cli.sh` and `tests/programs.sh`. The `dbis/*.diva` and `vm/{registers,state,boot,emulator}.diva`
+`tests/cli.sh`, `tests/programs.sh`, `tests/analysis.sh`, `tests/debugger_ux.sh`
+and `tests/docs.sh`. The `dbis/*.diva` and `vm/{registers,state,boot,emulator}.diva`
 files are reference tools; they read the real ISA or run the real VM and print
-what they find.
+what they find. `tests/docs.sh` checks those tools and `dbis/spec.md` against
+DBIS v0.4.
 
 ## Architecture
 
@@ -23,7 +25,7 @@ dbis/examples/*.dbis
         |
         |  dbis/asm_lib.diva  (tools/assembler.diva, cli/omelette.diva asm)
         v
-DBIS v0.3 byte vector  <-->  dbis/disasm_lib.diva  (tools/disassembler.diva)
+DBIS v0.4 byte vector  <-->  dbis/disasm_lib.diva  (tools/disassembler.diva)
         |
         |  vm/machine.diva  (om_load / om_step / om_run / om_run_program)
         v
@@ -116,7 +118,7 @@ done
 | Component | Files | Status | What it does |
 |-----------|-------|--------|--------------|
 | ISA | `dbis/isa.diva` | Complete | Canonical opcode values, operand counts, encoding byte counts, names |
-| VM core | `vm/machine.diva` | Complete | 48 opcodes, flags, stack, 256-byte RAM, SYS, MALLOC/COPY, 8 cooperative agents, traps 90-97 |
+| VM core | `vm/machine.diva` | Complete | 50 opcodes, flags, stack, 256-byte RAM, SYS 0-7, first-fit heap, 8 cooperative agents, traps 90-97 |
 | Program builders | `vm/progs.diva` | Complete | Encodes every VM test program from `dbis/isa.diva` |
 | VM drivers | `vm/omelette.diva`, `vm/tests.diva`, `vm/test_suite.diva`, `vm/benchmarks.diva` | Complete | Opcode coverage, behavior, trap and benchmark gates |
 | Reference VM views | `vm/boot.diva`, `vm/registers.diva`, `vm/state.diva`, `vm/emulator.diva` | Complete | Assert reset/load/run, register file, CPU flags/stack/PC, textual machine state |
@@ -126,11 +128,11 @@ done
 | Debugger | `tools/debugger.diva`, `tools/debugger_lib.diva` | Complete | Breakpoints, step, registers, memory, stack, watch, backtrace, state |
 | REPL | `tools/repl.diva`, `tools/repl_lib.diva` | Complete | `.load`, `.step`, `.regs`, `.run`, `.quit` |
 | Reference tools | `dbis/opcodes.diva`, `spec.diva`, `errors.diva`, `memory.diva`, `ascii.diva`, `lib.diva` | Reference | Print ISA/spec/error/memory/ASCII/module data; print-only by design |
-| Program catalog | `dbis/programs.diva` | Complete | Assembles and verifies all 23 example programs against expected byte output |
+| Program catalog | `dbis/programs.diva` | Complete | Assembles and verifies all 26 example programs against expected byte output |
 | Analysis tools | `tools/profiler.diva`, `tools/coverage.diva`, `tools/lint.diva` | Complete | Dynamic opcode histogram, static coverage decoder and DBIS linter/formatter |
-| Examples | `dbis/examples/*.dbis` | Complete | 23 sources; the tools gate assembles all and the programs gate executes every one |
+| Examples | `dbis/examples/*.dbis` | Complete | 26 sources; the tools gate assembles all and the programs gate executes every one |
 | Fixtures | `bin/*.bin` | Generated | Checked byte-for-byte by `tests/vm.sh` |
-| Gates | `tests/vm.sh`, `tests/tools.sh`, `tests/cli.sh`, `tests/programs.sh`, `tests/analysis.sh`, `tests/debugger_ux.sh` | Complete | Run VM, tools, CLI, example catalog, analysis tools and debugger/REPL UX end to end |
+| Gates | `tests/vm.sh`, `tests/tools.sh`, `tests/cli.sh`, `tests/programs.sh`, `tests/analysis.sh`, `tests/debugger_ux.sh`, `tests/docs.sh` | Complete | Run VM, tools, CLI, example catalog, analysis tools, debugger/REPL UX and reference docs end to end |
 
 ## Canonical encoding
 
@@ -143,7 +145,7 @@ All bytes are integers 0..255. Registers are 4-bit fields in one packed byte:
 | register | 1 | `op, r` | NOT, NEG, PUSH, POP, FREE, IN, OUT, RECV |
 | packed pair | 1 | `op, (rd<<4)\|rs` | MOV, LOAD, STORE, ADD..XOR, CMP, TEST, SPAWN, SEND |
 | reg + immediate | 2 | `op, r, imm` | MOVI, LOADI, STOREI, CMPI, PUSHI, MALLOC, JOIN |
-| address | 1 | `op, addr` | JMP, JZ, JNZ, JG, JL, JGE, JLE, CALL |
+| address | 1 | `op, addr` | JMP, JZ, JNZ, JG, JL, JGE, JLE, CALL, JC, JNC |
 | pair + length | 2 | `op, (rd<<4)\|rs, len` | OUTS, COPY |
 | syscall | 1 | `op, syscall_id` | SYS |
 
@@ -151,7 +153,7 @@ All bytes are integers 0..255. Registers are 4-bit fields in one packed byte:
 prints); `isa_encoding_bytes()` reports operand bytes after the opcode (what the
 VM uses to advance `PC`). A packed pair is two logical operands but one byte.
 
-## Opcodes (48)
+## Opcodes (50)
 
 `hex` is the opcode byte; `dec` is the same value in decimal.
 
@@ -189,6 +191,8 @@ VM uses to advance `PC`). A packed pair is two logical operands but one byte.
 | 0x36 | 54 | JLE | address | Jump if `Z == 1 \|\| N == 1` |
 | 0x37 | 55 | CALL | address | Push `PC`, then `PC = addr` |
 | 0x38 | 56 | RET | none | `PC = pop()` |
+| 0x39 | 57 | JC | address | Jump if `C == 1` |
+| 0x3A | 58 | JNC | address | Jump if `C == 0` |
 | 0x40 | 64 | PUSH | register | `--SP; RAM[SP] = R` |
 | 0x41 | 65 | POP | register | `R = RAM[SP]; SP++` |
 | 0x42 | 66 | PUSHI | reg+imm | Push immediate byte; the encoded `Rd` is ignored |
@@ -196,9 +200,9 @@ VM uses to advance `PC`). A packed pair is two logical operands but one byte.
 | 0x50 | 80 | IN | register | Read next input byte; trap 96 when exhausted |
 | 0x51 | 81 | OUT | register | Append register byte to output |
 | 0x52 | 82 | OUTS | pair+len | Output `len` bytes from `RAM[R[rd]]` |
-| 0x53 | 83 | SYS | syscall | Call id 0-3 (see below) |
-| 0x60 | 96 | MALLOC | reg+imm | `Rd = heap_top; heap_top += imm`; trap 93 if past 255 |
-| 0x61 | 97 | FREE | register | No-op in this VM |
+| 0x53 | 83 | SYS | syscall | Call id 0-7 (see below) |
+| 0x60 | 96 | MALLOC | reg+imm | Allocate `imm` bytes; `Rd` is the block start; trap 93 on overrun |
+| 0x61 | 97 | FREE | register | Release the live block starting at `R`; trap 93 if `R` is not a live start |
 | 0x62 | 98 | COPY | pair+len | Copy `len` bytes from `RAM[R[rs]]` to `RAM[R[rd]]` |
 | 0x70 | 112 | SPAWN | packed pair | `Rd = new agent slot`, starting at `PC = R[addr_reg]` |
 | 0x71 | 113 | YIELD | none | Switch to the next runnable agent |
@@ -207,7 +211,9 @@ VM uses to advance `PC`). A packed pair is two logical operands but one byte.
 | 0x74 | 116 | RECV | register | Pop own mailbox into `Rd`; trap 96 if empty |
 
 `SYS` ids: `0` halt, `1` write `R0` as one byte, `2` write
-`RAM[R0 .. R0+R1-1]`, `3` write `R0` as unsigned decimal. Other ids trap 94.
+`RAM[R0 .. R0+R1-1]`, `3` write `R0` as unsigned decimal, `4` print remaining
+free heap bytes, `5` print live allocated bytes, `6` set `R0` to remaining free
+heap bytes, `7` set `R0` to remaining input bytes (8-bit wrap). Other ids trap 94.
 
 ## Flags, traps and state
 
@@ -220,7 +226,7 @@ sets `Z/P` from `Rd & Rs` only. Arithmetic instructions do not update flags.
 | 90 | Divide or modulo by zero |
 | 91 | Stack underflow (`SP == 255` on pop/RET) |
 | 92 | Stack overflow (`SP == 0` on push) |
-| 93 | Memory bounds: `MALLOC`, `COPY`, `OUTS`, `SYS 2`, mailbox full, jump past program |
+| 93 | Memory bounds: `MALLOC`, invalid `FREE`, `COPY`, `OUTS`, `SYS 2`, mailbox full, jump past program |
 | 94 | Bad opcode or unknown SYS id |
 | 95 | Bad agent id (`JOIN`/`SEND` target or no free `SPAWN` slot) |
 | 96 | Input exhausted or mailbox empty (including `RECV` on main) |
@@ -237,8 +243,8 @@ sets `Z/P` from `Rd & Rs` only. Arithmetic instructions do not update flags.
 - **RAM:** 256 bytes, addresses and values 0..255.
 - **Stack:** `SP` starts at 255 and grows down. A push stores at `--SP`; the
   usable stored range is 0..254. Empty is `SP == 255`; overflow is `SP == 0`.
-- **Heap:** `MALLOC` is a monotonic bump allocator starting at 224. It returns
-  the old top and advances by the requested size; `FREE` does nothing.
+- **Heap:** `MALLOC` first-fits a free block from 224..255, splitting remainders
+  and bumping when needed. `FREE` releases a live block start for later reuse.
 - **Load/store bounds:** `LOAD` past 255 reads 0 and `STORE` past 255 is
   ignored; `COPY`/`OUTS`/`SYS 2`/`MALLOC` trap 93 on real overruns.
 - **I/O:** input and output are separate 4096-byte buffers. `IN` consumes the
@@ -291,26 +297,29 @@ bash tests/cli.sh
 bash tests/programs.sh
 bash tests/analysis.sh
 bash tests/debugger_ux.sh
+bash tests/docs.sh
 ```
 
 - `tests/vm.sh` runs the VM drivers, checks the `bin/*.bin` fixtures and requires
-  `VMCORE OK 48/48 OPCODES`.
+  `VMCORE OK 50/50 OPCODES`.
 - `tests/tools.sh` assembles every example, disassembles selected programs, runs
   representative programs, exercises pseudo-immediates and errors, and requires
-  48/48 coverage.
+  50/50 coverage.
 - `tests/cli.sh` builds the CLI and exercises help, opcodes, asm, disasm, run,
   debug, repl, error paths and stdin handling.
-- `tests/programs.sh` builds `dbis/programs.diva` and verifies all 23 example
-  programs against their expected output bytes, requiring `DBIS PROGRAMS OK 23/23`.
+- `tests/programs.sh` builds `dbis/programs.diva` and verifies all 26 example
+  programs against their expected output bytes, requiring `DBIS PROGRAMS OK 26/26`.
 - `tests/analysis.sh` builds the profiler, coverage analyzer and linter, and
   checks their reports, negative paths and canonical formatting.
 - `tests/debugger_ux.sh` checks listing markers, breakpoint management, watch
   and register-watchpoint stops, step-over CALL, input injection and reset in
   both the debugger and REPL.
+- `tests/docs.sh` runs the reference tools and checks that `dbis/spec.md`,
+  `README.diva` and the printable spec agree with DBIS v0.4.
 
 If `DIVA_DRIVER` is unset, each gate builds a driver from `DIVA_ROOT` using the
 same bootstrap command. CI (`.github/workflows/ci.yml`) checks out
-`Team-Deepiri/diva` and runs the same six gates; add a `DIVA_REPO_TOKEN`
+`Team-Deepiri/diva` and runs the same seven gates; add a `DIVA_REPO_TOKEN`
 secret when that repository is private.
 
 ## Repository layout
@@ -322,7 +331,7 @@ deepiri-metal-omelette/
 │   ├── isa.diva         # canonical ISA
 │   ├── asm_lib.diva     # assembler library
 │   ├── disasm_lib.diva  # disassembler library
-│   ├── spec.md          # DBIS v0.3 specification
+│   ├── spec.md          # DBIS v0.4 specification
 │   ├── opcodes.diva     # reference: real opcode table
 │   ├── spec.diva        # reference: runnable spec summary
 │   ├── errors.diva      # reference: VM traps 90-97
@@ -330,11 +339,11 @@ deepiri-metal-omelette/
 │   ├── ascii.diva       # reference: printable ASCII 32-126
 │   ├── lib.diva         # reference: real helper modules
 │   ├── programs.diva    # runnable catalog/verifier for all examples
-│   └── examples/        # 23 .dbis programs
+│   └── examples/        # 26 .dbis programs
 ├── docs/
 │   ├── architecture.md  # data flow and file map
 │   └── implementation-plan.md
-├── tests/               # vm.sh, tools.sh, cli.sh, programs.sh, analysis.sh, debugger_ux.sh
+├── tests/               # vm.sh, tools.sh, cli.sh, programs.sh, analysis.sh, debugger_ux.sh, docs.sh
 ├── tools/               # assembler, disassembler, debugger, REPL
 ├── vm/                  # machine, program builders, test drivers, views
 ├── bin/                 # generated bytecode fixtures
@@ -347,13 +356,11 @@ deepiri-metal-omelette/
 - `IN` reads a simulated input buffer, not a live OS stream in the VM API.
 - Agents are cooperative and single-process: no OS threads, no preemption, and
   no multicore execution.
-- `FREE` is a no-op; `MALLOC` never reuses memory, and the heap grows from 224
-  upward into the same RAM array used by the stack (no collision guard beyond
-  the 0..255 bounds checks).
+- The heap is 32 bytes (224..255) and still shares RAM with the stack; there is
+  no collision guard beyond the 0..255 bounds checks.
 - The VM interprets DBIS bytecode. It does not execute native hardware
   instructions.
 - The assembler emits raw bytes only; there is no object format, linker, debug
   info or source-level mapping.
-- Conditional branches read `Z`/`N` only. `C` records the borrow from
-  `CMP`/`CMPI`, but `Jcc` does not use it, so unsigned comparisons can alias
-  when the 8-bit difference crosses the sign-bit boundary.
+- `JG`/`JL`/`JGE`/`JLE` still read `Z`/`N`. Use `JC`/`JNC` for unsigned order.
+- `SYS 7` writes remaining input into 8-bit `R0`, so counts above 255 wrap.

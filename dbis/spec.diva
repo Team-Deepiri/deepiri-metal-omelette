@@ -1,4 +1,4 @@
-// Reference tool: runnable summary of the canonical DBIS v0.3 specification.
+// Reference tool: runnable summary of the canonical DBIS v0.4 specification.
 //
 // Opcode names and operand/encoding byte counts are read from dbis/isa.diva so
 // this summary cannot drift from the ISA the VM executes.
@@ -29,7 +29,7 @@ func spec_hex2(v: int): str {
 }
 
 func show_header(): int {
-    stdout("=== DBIS v0.3 specification ===\n")
+    stdout("=== DBIS v0.4 specification ===\n")
     stdout("Deepiri Binary Instruction Set, register based, 8-bit data.\n")
     stdout("Canonical source of truth: dbis/isa.diva and vm/machine.diva.\n\n")
     return 0
@@ -61,7 +61,7 @@ func show_encoding(): int {
 }
 
 func show_opcodes(): int {
-    stdout("## Opcodes (48)\n")
+    stdout("## Opcodes (50)\n")
     var op = 0
     while op < 256 {
         if isa_valid_opcode(op) == 1 {
@@ -85,7 +85,8 @@ func show_flags(): int {
     stdout("  TEST sets Z/P from Rd & Rs (carry 0, negative not set).\n")
     stdout("  JZ  Z=1        JNZ Z=0\n")
     stdout("  JG  Z=0 && N=0 JL  N=1\n")
-    stdout("  JGE N=0        JLE Z=1 || N=1\n\n")
+    stdout("  JGE N=0        JLE Z=1 || N=1\n")
+    stdout("  JC  C=1        JNC C=0\n\n")
     return 0
 }
 
@@ -94,7 +95,7 @@ func show_memory(): int {
     stdout("  RAM          256 bytes, addresses 0-255, values 0-255\n")
     stdout("  program      separate byte vector indexed by PC\n")
     stdout("  stack        SP starts 255; push stores at --SP; empty at SP=255\n")
-    stdout("  heap         bump allocator from 224 upward; FREE is a no-op\n")
+    stdout("  heap         first-fit allocator from 224; FREE releases a live block\n")
     stdout("  I/O          input and output buffers, 4096 bytes each\n")
     stdout("  mailboxes    8 agents x 8 byte messages (slots 1-7 addressable)\n\n")
     return 0
@@ -114,7 +115,11 @@ func show_sys(): int {
     stdout("  0 halt\n")
     stdout("  1 write R0 as one byte\n")
     stdout("  2 write RAM[R0 .. R0+R1-1]\n")
-    stdout("  3 write R0 as unsigned decimal\n\n")
+    stdout("  3 write R0 as unsigned decimal\n")
+    stdout("  4 SYS 4 print remaining free heap bytes\n")
+    stdout("  5 print live allocated heap bytes\n")
+    stdout("  6 set R0 to remaining free heap bytes\n")
+    stdout("  7 set R0 to remaining input bytes (8-bit wrap)\n\n")
     return 0
 }
 
@@ -138,6 +143,6 @@ func main(): int {
     show_errors()
     show_sys()
     show_agents()
-    stdout("=== End of DBIS v0.3 specification ===\n")
+    stdout("=== End of DBIS v0.4 specification ===\n")
     return 0
 }
